@@ -1,0 +1,425 @@
+using System.Diagnostics;
+using Bibui.Core.Theming;
+using Bibui.Core.Draw;
+using Bibui.Core.TextEdit;
+using Bibui.Core.Runtime.Platform;
+
+namespace Bibui.Core.Runtime;
+
+/// <summary>
+/// The core interactive runtime: builds, lays out and records frames, and holds
+/// what lives across them (retained boxes, interaction state, the theme and the
+/// surface). Input is queued for the boxes that ask about it.
+///
+/// <para>One thread: the app's loop, which applies input, builds and draws. The
+/// only members safe from any other thread are <see cref="RequestFrame"/> and
+/// what it calls (<see cref="WakeUp"/>), and <see cref="FramesRequested"/> and
+/// <see cref="FrameCount"/>, which read counters.</para>
+/// </summary>
+public sealed partial class BibuiRuntime
+{
+    // What a frame is laid out and recorded with: the fonts text is measured
+    // and drawn in, the caches recording reads, and the painter that records.
+    // One set per runtime, for its life. What draws the list is the loop
+    // owner's choice, and none of the runtime's business.
+    private readonly Fonts _fonts = new();
+    // The face each theme slot is set in, [slot * FontWeight.Count + weight]:
+    // filled when the typography changes (FontResolution.SlotFacesFill), so
+    // build, layout and paint read the same faces, one entry each.
+    private readonly FontFace?[] _slotFaces = new FontFace?[FontResolution.SlotFaceCount];
+    // The typography _slotFaces were filled under: faces depend on nothing else of
+    // a theme, and a theme fade keeps the same typography, so the table is filled
+    // when this changes, not every frame.
+    private TypographyTokens? _slotTypography;
+    private readonly RenderCaches _caches = new();
+    private readonly Painter _painter;
+
+    private BibuiRuntime()
+    {
+        _painter = new Painter(_caches, _fonts, _slotFaces);
+        // A font asked for before the first frame gets the default theme's faces.
+        FontResolution.SlotFacesFill(_slotFaces, _fonts, _theme.Typography);
+        _slotTypography = _theme.Typography;
+        _measure = MeasureLeaf;
+    }
+
+    /// <summary>
+    /// A runtime. It lays frames out and records them into <see cref="DrawList"/>;
+    /// whoever runs the loop draws that list with the renderer it chose.
+    /// </summary>
+    public static BibuiRuntime Create() => new();
+
+    /// <summary>
+    /// The last frame's draws, in paint order: recorded by <see cref="EndBuild"/>,
+    /// valid until the next frame records.
+    /// </summary>
+    public DrawList DrawList { get; } = new();
+
+    // ── Core app state ───────────────────────────────────────────────────────
+    private ThemeTokens _theme = ThemeLoader.BibuiDark();
+
+    // ── Pointer state ────────────────────────────────────────────────────────
+    private float _mouseX = float.NaN;
+    private float _mouseY = float.NaN;
+
+    // ── The frame's events ───────────────────────────────────────────────────
+    // An intrusive list, oldest first, of events taken from a pool that the end
+    // of every frame empties at once: events are born and die with a frame, so
+    // steady input allocates nothing. Queued by BeginBuild (and the dispatches),
+    // read by the boxes that ask during the build, dropped by EndBuild.
+    private readonly List<BibUiEvent> _eventPool = new();
+    private int _eventsUsed;
+    private BibUiEvent? _firstEvent, _lastEvent;
+
+    /// <summary>
+    /// The window the last frame was built on (<see cref="BeginBuild"/>): its
+    /// physical size, scale and refresh rate. 800 × 600 at 1× and 60 Hz before
+    /// the first frame.
+    /// </summary>
+    public WindowFrame Window { get; private set; } = new(800, 600, 1f, 60f);
+
+    /// <summary>The display's refresh rate, from <see cref="Window"/>: the rate the loop is paced to, and one frame of it is <see cref="Dt"/>.</summary>
+    public float TargetHz => Window.RefreshRate;
+
+    /// <summary>Physical px per logical px, from <see cref="Window"/>.</summary>
+    public float ScaleFactor => Window.Scale;
+
+    /// <summary>The frame's width in logical px, from <see cref="Window"/>.</summary>
+    public int SurfaceWidth => Window.LogicalWidth;
+
+    /// <summary>The frame's height in logical px, from <see cref="Window"/>.</summary>
+    public int SurfaceHeight => Window.LogicalHeight;
+
+    /// <summary>
+    /// Seconds this frame stands for: what every animation advances by. One
+    /// frame at <see cref="TargetHz"/>, the rate the loop is paced to
+    /// (<see cref="SleepUntilNextFrame"/>), never measured: a frame that drops
+    /// steps its animations by one frame all the same, a frame after a wait for
+    /// input does not count the wait, and a headless run is deterministic.
+    /// </summary>
+    public float Dt => 1f / TargetHz;
+
+    /// <summary>
+    /// How many frames one request buys. More than one deliberately: a request
+    /// is a *continuation*, not a dirty flag, and some states need a frame or
+    /// two to settle. Overshooting costs three idle frames; undershooting leaves
+    /// the UI stalled mid-transition until an unrelated event, which is the
+    /// failure nobody would connect back to this.
+    /// </summary>
+    private const int FramesPerRequest = 4;
+
+    private int _framesRequested = FramesPerRequest;
+
+    /// <summary>
+    /// Frames the loop still owes. Zero means it may go back to waiting on
+    /// events. Public because the loop's owner reads it and takes one
+    /// (<see cref="ConsumeFrame"/>) for the frame it starts, as it sets
+    /// <see cref="WakeUp"/>.
+    /// </summary>
+    public int FramesRequested => Volatile.Read(ref _framesRequested);
+
+    /// <summary>
+    /// Whether the frame just built left anything moving: what the build stepped
+    /// (hot and active, view offsets, <c>Animate</c>, transitions) or what its
+    /// drawings animate themselves. The runtime's: written at the end of every
+    /// <see cref="EndBuild"/>, which asks for another frame while it is true.
+    /// Read between frames, on the loop's thread.
+    /// </summary>
+    public bool IsAnimating;
+
+    /// <summary>
+    /// Asks for the next few frames to run.
+    ///
+    /// Not "something changed" — "keep going". A view waiting on an async
+    /// resource asks again on every frame it is still waiting, so the producer
+    /// never needs to know a UI exists: the consumer re-states its need, and
+    /// stops when the need is met. Call it from a build that is mid-animation
+    /// over state the renderer cannot see — a camera easing toward a target, a
+    /// video advancing its clock.
+    ///
+    /// Wakes a parked loop as well as counting, because the two are useless
+    /// apart: a counter the sleeping thread will never read schedules nothing,
+    /// and a wake with nothing owed is a frame the loop declines to draw. One
+    /// verb, safe from any thread — a Timer, an async continuation, a resize.
+    /// </summary>
+    public void RequestFrame()
+    {
+        Interlocked.Exchange(ref _framesRequested, FramesPerRequest);
+        WakeUp?.Invoke();
+    }
+
+    /// <summary>
+    /// Wakes a window that blocks between frames — for Silk, a call to
+    /// <c>ContinueEvents()</c>. Set by whoever connects the window to the runtime (<c>BibuiApp</c>); invoked on any state change,
+    /// from any thread (main, Timer thread, VideoService pump, etc.), so a
+    /// handler must be non-blocking and thread-safe.
+    /// </summary>
+    public Action? WakeUp { get; set; }
+
+    // At least one frame owed, without topping up a request already counting down.
+    private void OweOneFrame()
+    {
+        if (Interlocked.CompareExchange(ref _framesRequested, 1, 0) == 0) WakeUp?.Invoke();
+    }
+
+    /// <summary>
+    /// Sleeps out what is left of one frame at <see cref="TargetHz"/> since the
+    /// last frame started: the loop's pacing, so an animation runs at the
+    /// display's rate. Returns at once when that is already up, as for the first
+    /// frame after a wait for input.
+    /// </summary>
+    public void SleepUntilNextFrame()
+    {
+        var left = TimeSpan.FromSeconds(Dt) - Stopwatch.GetElapsedTime(_buildStarted);
+        if (left > TimeSpan.Zero) Thread.Sleep(left);
+    }
+
+    /// <summary>Called by the loop's owner as a frame starts, before it is built. Saturates at zero.</summary>
+    public void ConsumeFrame()
+    {
+        int n;
+        do
+        {
+            n = Volatile.Read(ref _framesRequested);
+            if (n == 0) return;
+        }
+        while (Interlocked.CompareExchange(ref _framesRequested, n - 1, n) != n);
+    }
+
+    // ── Mounting ─────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Replaces the active theme and asks for a frame, which is painted in it.
+    /// </summary>
+    public void SetTheme(ThemeTokens theme)
+    {
+        _theme = theme;
+        RequestFrame();
+    }
+
+    // ── The frame ────────────────────────────────────────────────────────────
+
+    // The frame's root: the runtime's own box, the size of the surface. What
+    // the app builds with nothing else pushed lands under it.
+    private readonly Box _root = new();
+
+    // This frame's theme: _theme, part way from the last one while a
+    // crossfade runs (PaintedTheme). The frame is measured and painted in it.
+    private ThemeTokens _frameTheme = null!;
+    // When the frame's build started: what SleepUntilNextFrame paces from.
+    private long _buildStarted;
+
+    /// <summary>
+    /// Opens a frame laid out on <paramref name="window"/>: everything built from
+    /// here to <see cref="EndBuild"/> is this frame's tree. The runtime's root is
+    /// the parent in scope, so a component built with nothing else pushed lands
+    /// under it, and a node built some other way is linked under
+    /// <see cref="ParentInScope"/>. One node built at the top is the frame's tree
+    /// and fills the window, as a window's content does; several are stacked top
+    /// to bottom.
+    ///
+    /// <para><paramref name="window"/> is the frame's <see cref="Window"/>: its
+    /// size and scale are what the frame is laid out on, and its refresh rate is
+    /// <see cref="TargetHz"/>, of which the frame's <see cref="Dt"/> is one frame.</para>
+    ///
+    /// <para><paramref name="events"/> is what the keyboard and mouse did since the
+    /// last frame (<c>window.Events</c>, with a test port's added): the frame's input,
+    /// which the boxes built from here ask about. It is emptied. None for a frame
+    /// nothing happened to, as a headless one.</para>
+    /// </summary>
+    public void BeginBuild(WindowFrame window, List<WindowEvent>? events = null)
+    {
+        if (window.Width <= 0 || window.Height <= 0 || window.Scale <= 0f || window.RefreshRate <= 0f)
+            throw new ArgumentOutOfRangeException(nameof(window), window, "A window frame needs a size, a scale and a refresh rate.");
+        if (!(window.KeyboardHeight >= 0f) || !float.IsFinite(window.KeyboardHeight) || !Inset(window.SafeArea))
+            throw new ArgumentOutOfRangeException(nameof(window), window, "A window frame's safe area and keyboard are none or more logical px.");
+        Window = window;
+
+        _fileDragOwner = null;
+        if (events is not null) ApplyInput(events);
+        _frameTheme = PaintedTheme(_theme);
+        if (!ReferenceEquals(_slotTypography, _frameTheme.Typography))
+        {
+            FontResolution.SlotFacesFill(_slotFaces, _fonts, _frameTheme.Typography);
+            _slotTypography = _frameTheme.Typography;
+        }
+        Rates = MotionRates.From(_theme.Motion, Dt, Instant);
+        _buildStarted = Stopwatch.GetTimestamp();
+        Cursor = CursorShape.Default;   // until something under the pointer asks for another
+        BeginDropDowns();
+        // Last frame's tree lets go of what was built at its top, so a node the
+        // app keeps from frame to frame is unlinked again until it is built.
+        for (UiNode? c = _root.FirstChild, next; c is not null; c = next)
+        {
+            next = c.Next == c ? null : c.Next;
+            (c.Parent, c.Prev, c.Next) = (null, null, null);
+        }
+        ResetForBuild(_root);
+        _root.SizeX = _root.SizeY = SemanticSize.ParentPct(1f);
+        _root.ChildLayoutAxis = LayoutAxis.Y;
+        _parentStack.Add(_root);
+    }
+
+    /// <summary>
+    /// Closes the frame <see cref="BeginBuild"/> opened: lays the tree out and
+    /// records it into <see cref="DrawList"/>, then sweeps what nobody asked
+    /// for. Draws nothing: the loop owner draws the list with its renderer. A
+    /// frame still animating asks for the next (<see cref="RequestFrame"/>).
+    /// </summary>
+    public void EndBuild()
+    {
+        if (_parentStack.Count == 0 || _parentStack[^1] != _root)
+            throw new InvalidOperationException(
+                "EndBuild without its BeginBuild, or with a BeginParent still open.");
+        _parentStack.RemoveAt(_parentStack.Count - 1);
+        var window = Window;
+        var theme = _frameTheme;
+
+        // What is laid out and recorded. One node built at the top fills the
+        // surface, as a window's content does; several are stacked top to
+        // bottom under the root, which fills it. Either way it stays linked
+        // under the root, which is the frame's tree until the next BeginBuild.
+        UiNode tree = _root;
+        if (_root.FirstChild is { } only && only == _root.LastChild)
+        {
+            (_root.Rect, _root.Extent) = (System.Numerics.Vector2.Zero, new System.Numerics.Vector2(window.LogicalWidth, window.LogicalHeight));
+            tree = only;
+        }
+
+        EndDropDowns(tree);
+        // What the build decided is the next frame's focus.
+        if (_focusedNext != _focused) RequestFrame();
+        (_focusedLast, _focused, _focusedNext) = (_focused, _focusedNext, "");
+        // Every rect is solved before anything is recorded. A text measures
+        // itself in this runtime's fonts, in the frame's theme.
+        TextLayer.RunsBegin(_fonts);
+        LayoutSolver.Layout(tree, System.Numerics.Vector2.Zero,
+            new System.Numerics.Vector2(window.LogicalWidth, window.LogicalHeight), _measure);
+        _pointerTransforms = PointerTransforms(tree, _pointerTransforms);
+        SettleTextInput();
+
+        // Captured after the build, so state the app sets while building
+        // lands in this frame.
+        _painter.Record(DrawList, tree, window, theme, CaptureFrameInput());
+        // What nobody asked for lately is evicted from the caches recording read.
+        _caches.EndFrame();
+        TextLayer.FontsEndFrame(_fonts);
+
+        // Will the next frame differ from this one? Asked of the painter,
+        // which knows because it stepped the values: a hover fade, an easing
+        // height, a client draw calling ctx.Animate.
+        if (_painter.IsAnimating) RequestFrame();
+
+        // A frame that handled input built from state the input then changed:
+        // what a click did shows in the frame after it, so one more is owed.
+        if (_firstEvent is not null) OweOneFrame();
+
+        SweepFrame();       // sweep whatever nobody asked for this frame
+        ClearFrameEvents(); // per-frame events: drop the leftovers
+        Interlocked.Increment(ref _frames);
+    }
+
+    private static bool Inset(EdgeInsets e) =>
+        float.IsFinite(e.Top) && float.IsFinite(e.Right) && float.IsFinite(e.Bottom) && float.IsFinite(e.Left)
+        && e.Top >= 0f && e.Right >= 0f && e.Bottom >= 0f && e.Left >= 0f;
+
+    private long _frames;
+
+    /// <summary>Frames built so far: <see cref="EndBuild"/> counts one each. Read from any thread.</summary>
+    public long FrameCount => Interlocked.Read(ref _frames);
+
+    // A field so the delegate the solver calls is made once.
+    private readonly MeasureLeaf _measure;
+
+    // What a leaf sized by what it holds measures: a text its lines, an icon
+    // its side.
+    private System.Numerics.Vector2 MeasureLeaf(UiNode node, float width)
+    {
+        switch (node)
+        {
+            case Text text:
+                // As wide as its chars on one line, and one line tall: a text is
+                // one line whatever room it is given; what breaks into lines is
+                // composed from texts, as a multi-line field is. One style for
+                // both: its runs give the width, its metrics the height. Walked
+                // already this frame, in this style (layout asks once per axis),
+                // the handle the text has is the answer; otherwise walk, and keep
+                // the new one.
+                var font = FontResolution.FontFromText(_fonts, _slotFaces, text, _frameTheme, Window.Scale);
+                var style = TextLayer.StyleFromFont(_fonts, font, font.Scale);
+                if (!TextLayer.RunsAreCurrent(_fonts, text.Runs, style))
+                    text.Runs = TextLayer.RunsFromChars(_fonts, text.Content, style);
+                return new System.Numerics.Vector2(
+                    TextLayer.WidthOfRuns(_fonts, text.Runs, font.Scale),
+                    TextLayer.LineHeightOfStyle(style, font.Scale));
+            case RichText rich:
+                // Its lines at the width it is given, broken across its runs;
+                // kept on it for the painter.
+                return RichTextLines.Measure(_fonts, _slotFaces, rich, _frameTheme, Window.Scale, width);
+            case Icon icon:
+                float side = icon.Size.In(_frameTheme);
+                return new System.Numerics.Vector2(side, side);
+            default:
+                throw new InvalidOperationException($"{node.GetType().Name} '{node.Id}' is sized by its content, and has none.");
+        }
+    }
+
+    /// <summary>
+    /// Snapshots the transient interaction state into an immutable FrameInput.
+    /// THE single place runtime state is captured for a frame — new frame state
+    /// gets added here, in FrameInput, and in the painter, and
+    /// nowhere else.
+    /// </summary>
+    private FrameInput CaptureFrameInput() => new()
+    {
+        Dt              = Dt,
+        ReducedMotion   = ReducedMotion,
+        Rates           = Rates,
+    };
+
+    /// <summary>
+    /// The active theme tokens. Use inside build lambdas to style nodes with
+    /// semantic colors (e.g. <c>BackgroundColor = UiColor.Surface</c>) instead
+    /// of hardcoded hex values. Swapping the mounted theme will propagate.
+    /// </summary>
+    public ThemeTokens Theme => _theme;
+
+
+    // ── The frame's event list ───────────────────────────────────────────────
+
+    /// <summary>
+    /// A fresh event, linked last in the frame's list: from the pool, which grows
+    /// to the busiest frame's count and then stops growing.
+    /// </summary>
+    internal BibUiEvent PushEvent()
+    {
+        if (_eventsUsed == _eventPool.Count) _eventPool.Add(new BibUiEvent());
+        var ev = _eventPool[_eventsUsed++];
+        ev.Reset();
+        if (_lastEvent is null) _firstEvent = ev; else _lastEvent.Next = ev;
+        _lastEvent = ev;
+        return ev;
+    }
+
+    /// <summary>
+    /// The events of the current frame that nothing has eaten yet, oldest first.
+    /// Use for global handlers (Escape closes a dialog, Ctrl+S saves): call
+    /// <c>ev.Eat()</c> on the ones you act on, so the loops after yours do not see
+    /// them. Allocates nothing.
+    /// </summary>
+    public UnconsumedEventList UnconsumedEvents => new(_firstEvent);
+
+    // Every event of the frame back to the pool at once.
+    private void ClearFrameEvents()
+    {
+        _firstEvent = _lastEvent = null;
+        _eventsUsed = 0;
+    }
+
+    /// <summary>
+    /// The frame's root. Between <see cref="EndBuild"/> and the next
+    /// <see cref="BeginBuild"/>, which resets it, it is the tree that frame laid
+    /// out and painted, read as it is: nothing is copied.
+    /// </summary>
+    internal UiNode Root => _root;
+}
