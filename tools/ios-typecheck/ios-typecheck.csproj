@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Type-checks bibui-platform-ios's UIKit layer, and samples/counter-ios, on any OS, without the iOS
+    workload: its sources compiled for net10.0 against Microsoft.iOS.dll from
+    the published reference pack (downloaded, not referenced as a package,
+    which NuGet refuses for a platform pack). Nothing here runs; the output
+    is thrown away. What it cannot check is linking, the Objective-C
+    registrar and the device: those need a Mac (bibui-platform-ios/README.md).
+
+      dotnet build tools/ios-typecheck -c Release
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Library</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Bibui.Platform.iOS</RootNamespace>
+    <IosRefPack>Microsoft.iOS.Ref.net10.0_26.5</IosRefPack>
+    <IosRefVersion>26.5.10318</IosRefVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageDownload Include="$(IosRefPack)" Version="[$(IosRefVersion)]" />
+    <Reference Include="Microsoft.iOS" HintPath="$(NuGetPackageRoot)$(IosRefPack.ToLowerInvariant())/$(IosRefVersion)/ref/net10.0/Microsoft.iOS.dll" Private="false" />
+    <Compile Include="../../bibui-platform-ios/**/*.cs" Exclude="../../bibui-platform-ios/obj/**;../../bibui-platform-ios/bin/**" />
+    <!-- And the sample app on it, as an app would use it. -->
+    <Compile Include="../../samples/counter-ios/*.cs" />
+    <ProjectReference Include="../../bibui-core/bibui-core.csproj" />
+    <ProjectReference Include="../../bibui-raster-managed/backend/Bibui.Raster.Managed.Backend.csproj" />
+  </ItemGroup>
+</Project>

@@ -8,6 +8,21 @@ All notable changes to bibui are recorded here. The format is based on
 
 ### Added
 
+- **`bibui-platform-ios`** (not packaged yet): a window host for iPhone and
+  iPad, written and checked as far as Linux can. `IosWindow.Open(scene)` puts
+  a `BibuiView` in a `UIWindowScene`, drawn on the CPU and shown as its layer's
+  contents; `IosWindow.Run` draws on a `CADisplayLink` while a frame is owed.
+  The frame carries the safe area and the on-screen keyboard. One finger is a
+  tap, a scroll with a fling, a drag across or a held right click
+  (`TouchGesture`); a pen is a mouse; hardware and on-screen keyboards go
+  through `KeyboardBridge`, and the on-screen keyboard shows while
+  `runtime.TextInput` is set. That logic has no UIKit in it and is tested on
+  Linux (`tests/ios-tests`); the UIKit layer and `samples/counter-ios` are
+  type-checked on Linux against the published iOS reference assembly
+  (`tools/ios-typecheck`). FreeType and HarfBuzz are built for iOS by
+  `native/build.sh` on a Mac, where linking and running are still to be done
+  (its README lists what to check).
+
 - **`Bibui.Platform.Wayland` takes an input method** through
   zwp_text_input_v3: fcitx5 or IBus composing CJK, Unicode and emoji input,
   an on-screen keyboard. `window.SetTextInput(runtime.TextInput)` after each
@@ -209,6 +224,15 @@ All notable changes to bibui are recorded here. The format is based on
 
 ### Fixed
 
+- **A finger scrolls a `Bibui.Platform.Browser` canvas.** On a phone or
+  tablet a touch was a mouse press, and a drag across the page selected
+  instead of scrolling, so nothing on a touch screen could scroll. A finger
+  now goes through `TouchGesture` (moved from the iOS host to
+  `Bibui.Core.Runtime.Platform`, so both share it): a tap clicks, a drag up
+  or down scrolls and flings on, a drag across drags what it started on, a
+  hold is a right click. The canvas gets `touch-action: none` unless the page
+  set its own, so the browser does not pan or zoom under the finger. Pointer
+  records carry what pointed and when; events carry `PointerKind.Touch` or `Pen`.
 - Cut copies the selection before deleting it, rather than reading it back
   from the buffer the delete had moved.
 - **Colour glyphs in the managed rasterizer.** Emoji (CBDT bitmaps, as Noto

@@ -524,6 +524,27 @@ Run("Create: runtime.Button is a button the caller asks about", () =>
     Eq("add", Nodes.FindById(runtime.Root, "add")?.Id, "the button keeps the id it was given");
 });
 
+// A finger's tap comes as a press and a release in one frame. The view reads the
+// press itself (to select), and that read consumes it: TextClicked is how its
+// caller hears of the click, where asking the node again would not.
+Run("Markdown: a press and release in one frame on the text is TextClicked", () =>
+{
+    var runtime = BibuiRuntime.Create();
+    var text = BibuiStr.FromStrLit("Some words to tap on.");
+    bool clicked = false;
+    runtime.SetBuild(() => runtime.Into(runtime.Column(), () =>
+    {
+        if (runtime.Markdown("md", text, width: 280f).TextClicked) clicked = true;
+    }), TestBuild.Window(300, 100));
+    runtime.Step();
+    runtime.Step();
+    IsTrue(!clicked, "not before it is pressed");
+    runtime.ProcessEvent(new BibUiEvent { Kind = BibUiEventKind.MouseDown, Button = MouseButton.Left, X = 20f, Y = 8f, Pointer = PointerKind.Touch });
+    runtime.ProcessEvent(new BibUiEvent { Kind = BibUiEventKind.MouseUp, Button = MouseButton.Left, X = 20f, Y = 8f, Pointer = PointerKind.Touch });
+    runtime.Step();
+    IsTrue(clicked, "tapped");
+});
+
 // ── Counter: stateful rebuild ─────────────────────────────────────────────────
 
 Run("Counter: initial render shows 0", () =>
@@ -4876,6 +4897,33 @@ Run($"Claims: {claim} takes a wheel of ({sx}, {sy}) as {want}", () =>
     runtime.ProcessEvent(new BibUiEvent { Kind = BibUiEventKind.Scroll, X = 100f, Y = 100f, ScrollX = sx, ScrollY = sy });
     runtime.Step();
     Eq(want, strip.TargetViewOffset, "the travel lands on the axis it claims");
+});
+
+// A finger is not turned: one moved up the page over a sideways strip (a code
+// block in a document) leaves the strip alone and scrolls the page under it.
+Run("Claims: a finger's vertical scroll over a sideways strip reaches the page beneath", () =>
+{
+    var runtime = BibuiRuntime.Create();
+    Box page = null!, strip = null!;
+    runtime.SetBuild(
+        () =>
+        {
+            page = runtime.BoxFromId("page", InteractionKinds.ViewScrollY);
+            strip = runtime.BoxFromId("strip", InteractionKinds.ViewScrollX);
+            runtime.InteractionsFor(strip);
+            runtime.InteractionsFor(page);
+            page.Sized(Size.Px(200f), Size.Px(200f));
+            strip.Sized(Size.Px(200f), Size.Px(200f));
+            UiNode.PushIntoParent(page, strip);
+            return page;
+        },
+        TestBuild.Window(200, 200));
+    runtime.Step();
+    runtime.ProcessEvent(new BibUiEvent
+    { Kind = BibUiEventKind.Scroll, X = 100f, Y = 100f, ScrollY = 40f, Pointer = PointerKind.Touch });
+    runtime.Step();
+    Eq(System.Numerics.Vector2.Zero, strip.TargetViewOffset, "the strip stays where it is");
+    Eq(new System.Numerics.Vector2(0f, 40f), page.TargetViewOffset, "the page scrolls");
 });
 
 // Scroll is told about the wheel and moves nothing: a canvas spends it on zoom.

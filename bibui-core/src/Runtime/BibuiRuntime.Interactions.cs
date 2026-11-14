@@ -208,12 +208,24 @@ public sealed partial class BibuiRuntime
                 if ((wheel & InteractionKinds.ViewScroll) == 0) (ev.ScrollX, ev.ScrollY) = (0f, 0f);
                 else
                 {
-                    if ((wheel & InteractionKinds.ViewScrollX) == 0) { if (dy == 0f) dy = dx; dx = 0f; }
-                    if ((wheel & InteractionKinds.ViewScrollY) == 0) { if (dx == 0f) dx = dy; dy = 0f; }
+                    // A finger's scroll goes where it moved: one up the page over a box that scrolls
+                    // across (a code block, a wide table) scrolls the page, not the box sideways.
+                    bool turns = ev.Pointer == PointerKind.Mouse;
+                    if ((wheel & InteractionKinds.ViewScrollX) == 0) { if (dy == 0f && turns) dy = dx; dx = 0f; }
+                    if ((wheel & InteractionKinds.ViewScrollY) == 0) { if (dx == 0f && turns) dx = dy; dy = 0f; }
                     // A one-axis event is taken whole; a two-axis one gives up only what was taken.
-                    if (ev.ScrollX == 0f || ev.ScrollY == 0f) (ev.ScrollX, ev.ScrollY) = (0f, 0f);
+                    // (A finger's travel along the axis it does not scroll is not taken.)
+                    if (dx == 0f && dy == 0f) { }
+                    else if (ev.ScrollX == 0f || ev.ScrollY == 0f) (ev.ScrollX, ev.ScrollY) = (0f, 0f);
                     else { ev.ScrollX -= dx; ev.ScrollY -= dy; }
                     box.TargetViewOffset += new Vector2(dx, dy);
+                    // A finger's content stays under it: there at once, in this frame's layout,
+                    // not eased after it as a wheel's is.
+                    if (!turns && (dx != 0f || dy != 0f))
+                    {
+                        ClampViewOffset(box);
+                        box.ViewOffset = box.TargetViewOffset;
+                    }
                 }
                 interaction.ScrollX += dx;
                 interaction.ScrollY += dy;
@@ -407,6 +419,34 @@ public sealed partial class BibuiRuntime
             for (UiNode? c = node.FirstChild; c is not null; c = c.Next == c ? null : c.Next)
                 Walk(map, c, world, inverse, moved, clips);
         }
+    }
+
+    /// <summary>
+    /// Whether a finger moving across at (<paramref name="x"/>, <paramref name="y"/>),
+    /// in logical px in the window, scrolls rather than drags: the point is on a
+    /// box, as last laid out and drawn, that scrolls along X
+    /// (<see cref="InteractionKinds.ViewScrollX"/>) and holds more than it has
+    /// room for across (a code block, a wide table, a strip of tabs). A touch
+    /// host asks it through <see cref="Platform.TouchGesture.ScrollsAcross"/>
+    /// when a finger first moves sideways; between frames, the last frame's
+    /// tree is still the one under the finger.
+    /// </summary>
+    public bool ScrollsAcrossAt(float x, float y) =>
+        ScrollsAcross(_root, new Vector2(x, y), new Vector2(float.NegativeInfinity), new Vector2(float.PositiveInfinity), _pointerTransforms);
+
+    private static bool ScrollsAcross(UiNode node, Vector2 at, Vector2 clipMin, Vector2 clipMax, Dictionary<string, Drawn>? transforms)
+    {
+        if (node is Box box)
+        {
+            Vector2 min = Vector2.Max(clipMin, box.Rect), max = Vector2.Min(clipMax, box.Rect + box.Extent);
+            if ((box.Claims & InteractionKinds.ViewScrollX) != 0 && box.ContentSize.X > box.Extent.X + 0.5f
+                && Hit(at, box, min, Vector2.Max(Vector2.Zero, max - min), transforms))
+                return true;
+            if ((box.Claims & InteractionKinds.Clip) != 0) (clipMin, clipMax) = (min, max);
+        }
+        for (UiNode? c = node.FirstChild; c is not null; c = c.Next == c ? null : c.Next)
+            if (ScrollsAcross(c, at, clipMin, clipMax, transforms)) return true;
+        return false;
     }
 
     /// <summary>

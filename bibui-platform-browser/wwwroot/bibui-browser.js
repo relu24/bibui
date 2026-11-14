@@ -119,35 +119,43 @@ export function attach(canvas) {
   sight.observe(canvas);
   s.cleanup.push(() => sight.disconnect());
 
-  // Pointer, in CSS pixels from the canvas's top left.
+  // Pointer, in CSS pixels from the canvas's top left, with what pointed (0 a
+  // mouse, 1 a finger, 2 a pen) and when, in ms on requestAnimationFrame's clock.
+  // A finger is not a mouse: the runtime's TouchGesture makes it a tap, a scroll
+  // or a drag, so the browser must not pan or zoom the page under it.
+  if (getComputedStyle(canvas).touchAction === 'auto') canvas.style.touchAction = 'none';
   const at = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  const move = (x, y, m) => {
+  const kind = e => e.pointerType === 'touch' ? 1 : e.pointerType === 'pen' ? 2 : 0;
+  const move = (x, y, m, k = 0, t = 0) => {
     // One move a frame is all the runtime keeps: the last one replaces an unread one.
     const n = s.records.length;
-    if (n >= STRIDE && s.records[n - STRIDE] === MOVE) { s.records[n - STRIDE + 1] = x; s.records[n - STRIDE + 2] = y; s.records[n - STRIDE + 4] = m; wake(); }
-    else push(MOVE, x, y, -1, m);
+    if (n >= STRIDE && s.records[n - STRIDE] === MOVE && s.records[n - STRIDE + 5] === k) {
+      s.records[n - STRIDE + 1] = x; s.records[n - STRIDE + 2] = y; s.records[n - STRIDE + 4] = m; s.records[n - STRIDE + 6] = t; wake();
+    }
+    else push(MOVE, x, y, -1, m, k, t);
   };
-  on(canvas, 'pointermove', e => move(...at(e), mods(e)));
+  on(canvas, 'pointermove', e => move(...at(e), mods(e), kind(e), e.timeStamp));
   on(canvas, 'pointerdown', e => {
     canvas.setPointerCapture?.(e.pointerId);
     place(e);
     // A tap with the sink focused but its keyboard put away (Android's back) brings it back.
     if (e.pointerType !== 'mouse' && document.activeElement === sink) refocus();
     else sink.focus({ preventScroll: true });
-    push(DOWN, ...at(e), e.button, mods(e));
+    push(DOWN, ...at(e), e.button, mods(e), kind(e), e.timeStamp);
     e.preventDefault();   // no text selection, no focus moved by the press itself
   });
   on(canvas, 'pointerup', e => {
-    push(UP, ...at(e), e.button, mods(e));
+    push(UP, ...at(e), e.button, mods(e), kind(e), e.timeStamp);
     // iOS opens its keyboard only for a focus in a gesture it trusts; the end of a tap is one.
     // The frames the tap is owed are drawn now, inside it, so a field the tap opens has
     // said so (setTextInput) before the sink is focused.
     settle();
     if (document.activeElement !== sink) sink.focus({ preventScroll: true });
   });
-  on(canvas, 'pointercancel', e => push(UP, ...at(e), e.button, mods(e)));
+  // The browser took the pointer: a finger's gesture is dropped (button -1), a mouse's press let go.
+  on(canvas, 'pointercancel', e => push(UP, ...at(e), kind(e) === 1 ? -1 : e.button, mods(e), kind(e), e.timeStamp));
   // Off the canvas, the pointer is over nothing of it, so nothing stays hot.
-  on(canvas, 'pointerleave', e => { if (!canvas.hasPointerCapture?.(e.pointerId)) move(-1e4, -1e4, 0); });
+  on(canvas, 'pointerleave', e => { if (e.pointerType !== 'touch' && !canvas.hasPointerCapture?.(e.pointerId)) move(-1e4, -1e4, 0); });
   on(canvas, 'contextmenu', e => e.preventDefault());
   // The wheel scrolls the page, unless the canvas has focus.
   on(canvas, 'wheel', e => {

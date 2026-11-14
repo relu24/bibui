@@ -87,7 +87,11 @@ public sealed class BrowserWindow : IDisposable
     // The browser hands the clipboard over only in a paste event.
     private string? _pasted;
 
-    private BrowserWindow(int handle) => _handle = handle;
+    private BrowserWindow(int handle)
+    {
+        _handle = handle;
+        _touch = new TouchGesture(Events.Add);
+    }
 
     /// <summary>
     /// The memory this frame is drawn into, from <see cref="BeginDraw"/> to
@@ -103,6 +107,17 @@ public sealed class BrowserWindow : IDisposable
     /// (<c>runtime.BeginBuild(window.Frame, window.Events)</c>), which empties it.
     /// </summary>
     public readonly List<WindowEvent> Events = [];
+
+    // A finger on the canvas: a tap, a scroll and its fling, a drag, a hold.
+    private readonly TouchGesture _touch;
+
+    /// <summary>
+    /// Whether a finger first moving across at a point (logical px) is on
+    /// something that scrolls across, which it then scrolls rather than drags:
+    /// <c>window.ScrollsAcross = runtime.ScrollsAcrossAt</c>. None, a finger
+    /// across always drags.
+    /// </summary>
+    public Func<float, float, bool>? ScrollsAcross { get => _touch.ScrollsAcross; set => _touch.ScrollsAcross = value; }
 
     /// <summary>The canvas's width in device pixels: the frame's.</summary>
     public int FramebufferWidth => _size.Width;
@@ -274,7 +289,7 @@ public sealed class BrowserWindow : IDisposable
         if (state.Count > 0)
         {
             string[] strings = BrowserInterop.Strings(_handle);
-            BrowserInput.Decode(data, strings, Events, ref _pasted);
+            BrowserInput.Decode(data, strings, Events, ref _pasted, _touch);
         }
         return resized;
     }
@@ -287,8 +302,11 @@ public sealed class BrowserWindow : IDisposable
         // A frame drawn inside a tap (nowMs -1) is no measure of the display's refresh.
         if (nowMs >= 0) _refresh.Tick(nowMs);
         bool resized = Poll();
+        // A fling scrolls on, and a held finger becomes a right click, on the display's refresh.
+        if (nowMs >= 0) _touch.Tick(nowMs / 1000.0);
         bool owed = resized || Events.Count > 0 || frameOwed() || _sized;
-        if (!_visible || !owed) return false;
+        if (!_visible) return false;
+        if (!owed) return _touch.NeedsTicks;
         _sized = false;
         try { frame(); }
         catch (Exception e)
@@ -297,7 +315,7 @@ public sealed class BrowserWindow : IDisposable
             Console.Error.WriteLine($"bibui: a frame threw, and its window stops drawing: {e}");
             return false;
         }
-        return frameOwed();
+        return frameOwed() || _touch.NeedsTicks;
     }
 
     /// <summary>Every running window on the page, and the one requestAnimationFrame loop that draws them.</summary>

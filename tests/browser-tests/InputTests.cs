@@ -191,6 +191,53 @@ internal static class InputTests
             Assert.Eq(0, events.Count, "a cut-off record is not read");
         });
 
+        t.Run("records: a finger scrolls the page, taps where it lands, and a mouse stays a mouse", () =>
+        {
+            var events = new List<WindowEvent>();
+            var touch = new TouchGesture(events.Add);
+            string? pasted = null;
+            const int Finger = BrowserInput.FingerPointer;
+            double[] Records(params double[][] records) => [1, 400, 800, 2, records.Length, .. records.SelectMany(r => r)];
+
+            // Up the screen: the content follows the finger, as a wheel turned down scrolls it.
+            BrowserInput.Decode(Records(
+                [BrowserInput.Down, 100, 400, 0, 0, Finger, 1000],
+                [BrowserInput.Move, 100, 380, 0, 0, Finger, 1016],
+                [BrowserInput.Move, 100, 316, 0, 0, Finger, 1032]), [], events, ref pasted, touch);
+            Assert.Eq(1, events.Count, "the slop chooses the page, then one move scrolls it");
+            Assert.Eq(WindowEventKind.Scroll, events[0].Kind);
+            Assert.Eq(PointerKind.Touch, events[0].Pointer);
+            Assert.Eq(-64f / TouchGesture.Notch, events[0].ScrollY);
+            events.Clear();
+
+            // Lifted while moving: it flings on as the display refreshes.
+            BrowserInput.Decode(Records([BrowserInput.Up, 100, 300, 0, 0, Finger, 1040]), [], events, ref pasted, touch);
+            Assert.True(touch.NeedsTicks, "a fling keeps the loop ticking");
+            events.Clear();
+            touch.Tick(1.056);
+            Assert.True(events.Count == 1 && events[0].ScrollY < 0, "the fling scrolls on the same way");
+            events.Clear();
+
+            // A tap stops the fling; the next is a click where it landed.
+            BrowserInput.Decode(Records(
+                [BrowserInput.Down, 50, 60, 0, 0, Finger, 1100],
+                [BrowserInput.Up, 50, 60, 0, 0, Finger, 1150],
+                [BrowserInput.Down, 50, 60, 0, 0, Finger, 1300],
+                [BrowserInput.Up, 51, 61, 0, 0, Finger, 1350]), [], events, ref pasted, touch);
+            Assert.Eq("MouseMove MouseDown MouseUp", string.Join(" ", events.Select(e => e.Kind)));
+            Assert.True(events.All(e => e.Pointer == PointerKind.Touch && e.X == 50 && e.Y == 60), "a finger, where it landed");
+            events.Clear();
+
+            // The browser took a finger mid-drag: nothing more of it.
+            BrowserInput.Decode(Records(
+                [BrowserInput.Down, 50, 60, 0, 0, Finger, 2000],
+                [BrowserInput.Up, 50, 60, -1, 0, Finger, 2010],
+                [BrowserInput.Down, 7, 8, 0, 0, 0, 2100]), [], events, ref pasted, touch);
+            Assert.Eq("MouseDown", string.Join(" ", events.Select(e => e.Kind)), "and a mouse's press is a press at once");
+            Assert.Eq(PointerKind.Mouse, events[0].Pointer);
+            Assert.True(!touch.NeedsTicks, "nothing left to tick");
+        });
+
         t.Run("records: the wheel is in notches from pixels, lines or pages", () =>
         {
             Assert.Eq((0f, -1f), BrowserInput.Notches(0, 100, 0));

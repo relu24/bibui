@@ -28,6 +28,14 @@ public readonly record struct MarkdownWidget(Box Node, string? ClickedLink, int 
     /// <summary>A code block's button was clicked: <see cref="ClickedCode"/> is its text.</summary>
     public bool CodeClicked => ClickedCode is not null;
 
+    /// <summary>
+    /// The text was pressed and let go on it this frame: a click, or a finger's tap,
+    /// whose press and release come in one frame. The view reads the press itself
+    /// (to select), and a read consumes it: asking the node again would not see it.
+    /// Whether the pointer moved between them (a selection dragged) is the caller's to tell.
+    /// </summary>
+    public bool TextClicked { get; init; }
+
     public static implicit operator UiNode(MarkdownWidget widget) => widget.Node;
 
     /// <summary>So it goes straight into <c>Row(...)</c> or <c>Column(...)</c>.</summary>
@@ -210,7 +218,7 @@ public static class Markdown
         var interaction = runtime.InteractionsFor(root);
         Select(runtime, entry, interaction);
         if ((anchor, caret) != (entry.Anchor, entry.Caret) || interaction.Focused != focused) runtime.RequestFrame();
-        return result;
+        return result with { TextClicked = interaction.Clicked && interaction.Released };
     }
 
     // ── Selection ───────────────────────────────────────────────────────────

@@ -15,7 +15,7 @@ namespace Bibui.Platform.Browser;
 /// Header: visible (0 or 1), the canvas's width and height in device pixels,
 /// devicePixelRatio, and the number of records. Records, by kind:
 /// <list type="table">
-/// <item><term>1 move, 2 down, 3 up</term><description>x, y (CSS pixels), DOM button, modifier bits</description></item>
+/// <item><term>1 move, 2 down, 3 up</term><description>x, y (CSS pixels), DOM button (-1 on an up: the browser took the pointer), modifier bits, what pointed (0 a mouse, 1 a finger, 2 a pen), the time in ms</description></item>
 /// <item><term>4 wheel</term><description>x, y, deltaX, deltaY, deltaMode, modifier bits</description></item>
 /// <item><term>5 key down</term><description>code (string index), key (string index), modifier bits, AltGraph (0 or 1), repeat (0 or 1: the browser repeating a held key)</description></item>
 /// <item><term>6 key up</term><description>code (string index), modifier bits</description></item>
@@ -42,12 +42,14 @@ internal static class BrowserInput
     /// <summary>
     /// Appends the events the records describe to <paramref name="into"/>, as
     /// the desktop hosts report them: a key-down, then the character it typed;
-    /// a wheel in notches. A paste sets <paramref name="pasted"/>, the text the
+    /// a wheel in notches. A finger goes to <paramref name="touch"/>, which
+    /// makes it a tap, a scroll or a drag; without one it is a mouse. A paste sets <paramref name="pasted"/>, the text the
     /// runtime's clipboard then reads, and is reported as the Ctrl+V that asked
     /// for it. Typed text is its characters, as a desktop host reports an IME's:
     /// a line break in it is Enter. A composition is the runtime's Compose.
     /// </summary>
-    public static void Decode(ReadOnlySpan<double> data, IReadOnlyList<string> strings, List<WindowEvent> into, ref string? pasted)
+    public static void Decode(ReadOnlySpan<double> data, IReadOnlyList<string> strings, List<WindowEvent> into, ref string? pasted,
+        TouchGesture? touch = null)
     {
         int count = ReadHeader(data).Count;
         for (int i = 0; i < count; i++)
@@ -55,16 +57,24 @@ internal static class BrowserInput
             int at = HeaderLength + i * Stride;
             if (at + Stride > data.Length) break;
             var r = data.Slice(at, Stride);
+            if (touch is not null && (int)r[0] is Move or Down or Up && (int)r[5] == FingerPointer)
+            {
+                Finger(r, touch);
+                continue;
+            }
             switch ((int)r[0])
             {
                 case Move:
                     into.Add(WindowEvent.Mouse(WindowEventKind.MouseMove, (float)r[1], (float)r[2], MouseButton.Unknown,
-                        BrowserKeys.FromDomModifiers((int)r[4])));
+                        BrowserKeys.FromDomModifiers((int)r[4]), PointerOf(r[5])));
                     break;
+                case Up when r[3] < 0 && (int)r[5] == FingerPointer:
+                    break;   // a finger the browser took, with no gesture to tell
                 case Down:
                 case Up:
                     into.Add(WindowEvent.Mouse((int)r[0] == Down ? WindowEventKind.MouseDown : WindowEventKind.MouseUp,
-                        (float)r[1], (float)r[2], BrowserKeys.FromDomButton((int)r[3]), BrowserKeys.FromDomModifiers((int)r[4])));
+                        (float)r[1], (float)r[2], BrowserKeys.FromDomButton(Math.Max(0, (int)r[3])), BrowserKeys.FromDomModifiers((int)r[4]),
+                        PointerOf(r[5])));
                     break;
                 case Wheel:
                 {
@@ -99,6 +109,30 @@ internal static class BrowserInput
                     into.Add(WindowEvent.Compose(At(strings, r[1]), (int)r[2], (int)r[3]));
                     break;
             }
+        }
+    }
+
+    /// <summary>A record's pointer that is a finger: 1.</summary>
+    public const int FingerPointer = 1;
+
+    private static PointerKind PointerOf(double pointer) => (int)pointer switch
+    {
+        FingerPointer => PointerKind.Touch,
+        2 => PointerKind.Pen,
+        _ => PointerKind.Mouse,
+    };
+
+    // A finger's move, down or up, to the gesture: its time in seconds.
+    private static void Finger(ReadOnlySpan<double> r, TouchGesture touch)
+    {
+        float x = (float)r[1], y = (float)r[2];
+        double time = r[6] / 1000.0;
+        switch ((int)r[0])
+        {
+            case Down: touch.Began(x, y, time); break;
+            case Move: touch.Moved(x, y, time); break;
+            case Up when r[3] < 0: touch.Cancelled(); break;
+            case Up: touch.Ended(x, y, time); break;
         }
     }
 

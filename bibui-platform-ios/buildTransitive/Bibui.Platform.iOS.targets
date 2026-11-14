@@ -1,0 +1,29 @@
+<Project>
+  <!--
+    Links FreeType and HarfBuzz into an iOS app: bibui measures and shapes
+    text with them, and iOS lets an app load no library it did not bring.
+    native/build.sh (on a Mac) builds them as static xcframeworks, for devices
+    and the simulator.
+
+    bibui's text asks for them by their Linux names (libfreetype.so.6,
+    libharfbuzz.so.0). NativeAOT (Release) resolves those at link time
+    (DirectPInvoke); Mono (Debug) asks at run time, and IosWindow's resolver
+    answers with the app itself, so the libraries are force-loaded whole.
+
+    A project that references bibui-platform-ios by path imports this file
+    itself, with BibuiIosNativeDir pointing at native/lib/.
+  -->
+  <PropertyGroup Condition="'$(TargetPlatformIdentifier)' == 'ios'">
+    <BibuiIosNativeDir Condition="'$(BibuiIosNativeDir)' == ''">$(MSBuildThisFileDirectory)../native/</BibuiIosNativeDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetPlatformIdentifier)' == 'ios'">
+    <NativeReference Include="$(BibuiIosNativeDir)libfreetype.xcframework" Kind="Static" ForceLoad="true" SmartLink="false" />
+    <NativeReference Include="$(BibuiIosNativeDir)libharfbuzz.xcframework" Kind="Static" ForceLoad="true" SmartLink="false" IsCxx="true" />
+    <DirectPInvoke Include="libfreetype.so.6" />
+    <DirectPInvoke Include="libharfbuzz.so.0" />
+  </ItemGroup>
+  <Target Name="_BibuiIosNativeCheck" BeforeTargets="PrepareForBuild"
+          Condition="'$(TargetPlatformIdentifier)' == 'ios' and !Exists('$(BibuiIosNativeDir)libfreetype.xcframework')">
+    <Error Text="FreeType and HarfBuzz for iOS are not in $(BibuiIosNativeDir): run bibui-platform-ios/native/build.sh on a Mac first." />
+  </Target>
+</Project>

@@ -24,10 +24,19 @@ internal static class SupersampleEdges
     private const float ConicTolerance = 0.25f;
     private const float FixedToDevice = 1f / (65536 << SuperShift);
 
-    public static void Fill(Path path, in Matrix3x2 m, Rasterizer r)
+    public static void Fill(Path path, in Matrix3x2 m, Rasterizer raster)
     {
         var verbs = path.Verbs;
         var pts = path.Points;
+        // Stepped in 16.16 at 4×, a coordinate past 8192 px overflows an int: a bullet
+        // far below a long page's clip wrapped round to a chord down the whole of it.
+        // A path that far out is stepped from a whole pixel at its corner instead and
+        // put back where it was; near the origin, where the baselines are, nothing moves.
+        var o = Origin(pts, m);
+        Matrix3x2 mm = m;
+        mm.M31 -= o.X;
+        mm.M32 -= o.Y;
+        var r = new Lines(raster, o);
         var ws = path.Weights;
         int pi = 0, wi = 0;
         Vector2 start = default, cur = default;
@@ -40,44 +49,44 @@ internal static class SupersampleEdges
             {
                 case PathVerb.Move:
                     if (open) r.AddLine(cur.X, cur.Y, start.X, start.Y);
-                    start = cur = Vector2.Transform(pts[pi++], m);
+                    start = cur = Vector2.Transform(pts[pi++], mm);
                     open = true;
                     break;
                 case PathVerb.Line:
                 {
-                    var p = Vector2.Transform(pts[pi++], m);
+                    var p = Vector2.Transform(pts[pi++], mm);
                     r.AddLine(cur.X, cur.Y, p.X, p.Y);
                     cur = p;
                     break;
                 }
                 case PathVerb.Quad:
                 {
-                    var p1 = Vector2.Transform(pts[pi], m);
-                    var p2 = Vector2.Transform(pts[pi + 1], m);
+                    var p1 = Vector2.Transform(pts[pi], mm);
+                    var p2 = Vector2.Transform(pts[pi + 1], mm);
                     pi += 2;
-                    Quad(r, cur, p1, p2, mono);
+                    Quad(in r, cur, p1, p2, mono);
                     cur = p2;
                     break;
                 }
                 case PathVerb.Conic:
                 {
-                    var p1 = Vector2.Transform(pts[pi], m);
-                    var p2 = Vector2.Transform(pts[pi + 1], m);
+                    var p1 = Vector2.Transform(pts[pi], mm);
+                    var p2 = Vector2.Transform(pts[pi + 1], mm);
                     pi += 2;
                     float w = ws[wi++];
                     int pow2 = Conic.QuadPow2(cur, p1, p2, w, ConicTolerance);
                     int nq = Conic.ToQuads(cur, p1, p2, w, pow2, quads);
-                    for (int q = 0; q < nq; q++) Quad(r, quads[2 * q], quads[2 * q + 1], quads[2 * q + 2], mono);
+                    for (int q = 0; q < nq; q++) Quad(in r, quads[2 * q], quads[2 * q + 1], quads[2 * q + 2], mono);
                     cur = p2;
                     break;
                 }
                 case PathVerb.Cubic:
                 {
-                    var p1 = Vector2.Transform(pts[pi], m);
-                    var p2 = Vector2.Transform(pts[pi + 1], m);
-                    var p3 = Vector2.Transform(pts[pi + 2], m);
+                    var p1 = Vector2.Transform(pts[pi], mm);
+                    var p2 = Vector2.Transform(pts[pi + 1], mm);
+                    var p3 = Vector2.Transform(pts[pi + 2], mm);
                     pi += 3;
-                    Cubic(r, cur, p1, p2, p3, mono);
+                    Cubic(in r, cur, p1, p2, p3, mono);
                     cur = p3;
                     break;
                 }
@@ -89,6 +98,29 @@ internal static class SupersampleEdges
             }
         }
         if (open) r.AddLine(cur.X, cur.Y, start.X, start.Y);
+    }
+
+    // Where a path far from the device origin is stepped from: the whole pixel at its
+    // top left, or the origin itself while every point is within 4096 px of it.
+    private static Vector2 Origin(ReadOnlySpan<Vector2> pts, in Matrix3x2 m)
+    {
+        const float Near = 4096f;
+        float x0 = float.MaxValue, y0 = float.MaxValue, x1 = float.MinValue, y1 = float.MinValue;
+        foreach (var p in pts)
+        {
+            var d = Vector2.Transform(p, m);
+            x0 = MathF.Min(x0, d.X); x1 = MathF.Max(x1, d.X);
+            y0 = MathF.Min(y0, d.Y); y1 = MathF.Max(y1, d.Y);
+        }
+        if (!(x0 >= -Near && x1 <= Near && y0 >= -Near && y1 <= Near) && float.IsFinite(x0) && float.IsFinite(y0))
+            return new Vector2(MathF.Floor(x0), MathF.Floor(y0));
+        return Vector2.Zero;
+    }
+
+    // The rasterizer, taking lines stepped from an origin back to where they belong.
+    private readonly struct Lines(Rasterizer r, Vector2 o)
+    {
+        public void AddLine(float x0, float y0, float x1, float y1) => r.AddLine(x0 + o.X, y0 + o.Y, x1 + o.X, y1 + o.Y);
     }
 
     /// <summary><c>SkScalarRoundToFDot6(x, shift)</c>: round half to even at 2^(6+shift).</summary>
@@ -130,7 +162,7 @@ internal static class SupersampleEdges
     }
 
     /// <summary><c>SkChopQuadAtYExtrema</c>, then each monotonic piece as a quadratic edge.</summary>
-    private static void Quad(Rasterizer r, Vector2 p0, Vector2 p1, Vector2 p2, Span<Vector2> dst)
+    private static void Quad(in Lines r, Vector2 p0, Vector2 p1, Vector2 p2, Span<Vector2> dst)
     {
         float a = p0.Y, b = p1.Y, c = p2.Y;
         if (IsNotMonotonic(a, b, c))
@@ -139,18 +171,18 @@ internal static class SupersampleEdges
             {
                 CurveMath.ChopQuadAt([p0, p1, p2], dst, t);
                 dst[1].Y = dst[3].Y = dst[2].Y; // flatten the double extremum
-                QuadEdge(r, dst[0], dst[1], dst[2]);
-                QuadEdge(r, dst[2], dst[3], dst[4]);
+                QuadEdge(in r, dst[0], dst[1], dst[2]);
+                QuadEdge(in r, dst[2], dst[3], dst[4]);
                 return;
             }
             b = MathF.Abs(a - b) < MathF.Abs(b - c) ? a : c;
             p1.Y = b;
         }
-        QuadEdge(r, p0, p1, p2);
+        QuadEdge(in r, p0, p1, p2);
     }
 
     /// <summary><c>SkQuadraticEdge::setQuadratic</c> and its forward differencing, as device lines.</summary>
-    private static void QuadEdge(Rasterizer r, Vector2 p0, Vector2 p1, Vector2 p2)
+    private static void QuadEdge(in Lines r, Vector2 p0, Vector2 p1, Vector2 p2)
     {
         int x0 = ToFDot6(p0.X), y0 = ToFDot6(p0.Y);
         int x1 = ToFDot6(p1.X), y1 = ToFDot6(p1.Y);
@@ -197,7 +229,7 @@ internal static class SupersampleEdges
                 newx = lastX;
                 newy = lastY;
             }
-            Emit(r, oldx, oldy, newx, newy, swapped);
+            Emit(in r, oldx, oldy, newx, newy, swapped);
             oldx = newx;
             oldy = newy;
         }
@@ -206,7 +238,7 @@ internal static class SupersampleEdges
     // ── Cubics ─────────────────────────────────────────────────────────────
 
     /// <summary><c>SkChopCubicAtYExtrema</c>, then each monotonic piece as a cubic edge.</summary>
-    private static void Cubic(Rasterizer r, Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, Span<Vector2> dst)
+    private static void Cubic(in Lines r, Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3, Span<Vector2> dst)
     {
         Span<float> t = stackalloc float[2];
         // SkFindCubicExtrema in y.
@@ -215,7 +247,7 @@ internal static class SupersampleEdges
         ReadOnlySpan<Vector2> src = [p0, p1, p2, p3];
         if (roots == 0)
         {
-            CubicEdge(r, p0, p1, p2, p3);
+            CubicEdge(in r, p0, p1, p2, p3);
             return;
         }
         // SkChopCubicAt(src, dst, tValues, roots), one chop at a time.
@@ -230,7 +262,7 @@ internal static class SupersampleEdges
         // Flatten the y extrema.
         dst[2].Y = dst[4].Y = dst[3].Y;
         if (roots == 2) dst[5].Y = dst[7].Y = dst[6].Y;
-        for (int i = 0; i <= roots; i++) CubicEdge(r, dst[3 * i], dst[3 * i + 1], dst[3 * i + 2], dst[3 * i + 3]);
+        for (int i = 0; i <= roots; i++) CubicEdge(in r, dst[3 * i], dst[3 * i + 1], dst[3 * i + 2], dst[3 * i + 3]);
     }
 
     private static int CubicDeltaFromLine(int a, int b, int c, int d)
@@ -241,7 +273,7 @@ internal static class SupersampleEdges
     }
 
     /// <summary><c>SkCubicEdge::setCubic</c> and its forward differencing, as device lines.</summary>
-    private static void CubicEdge(Rasterizer r, Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3)
+    private static void CubicEdge(in Lines r, Vector2 p0, Vector2 p1, Vector2 p2, Vector2 p3)
     {
         int x0 = ToFDot6(p0.X), y0 = ToFDot6(p0.Y);
         int x1 = ToFDot6(p1.X), y1 = ToFDot6(p1.Y);
@@ -306,14 +338,14 @@ internal static class SupersampleEdges
                 newy = lastY;
             }
             if (newy < oldy) newy = oldy;
-            Emit(r, oldx, oldy, newx, newy, swapped);
+            Emit(in r, oldx, oldy, newx, newy, swapped);
             oldx = newx;
             oldy = newy;
         }
     }
 
     /// <summary>A chord in 16.16 supersample space, as a device line in the curve's own direction.</summary>
-    private static void Emit(Rasterizer r, int x0, int y0, int x1, int y1, bool reversed)
+    private static void Emit(in Lines r, int x0, int y0, int x1, int y1, bool reversed)
     {
         float fx0 = x0 * FixedToDevice, fy0 = y0 * FixedToDevice, fx1 = x1 * FixedToDevice, fy1 = y1 * FixedToDevice;
         if (reversed) r.AddLine(fx1, fy1, fx0, fy0);

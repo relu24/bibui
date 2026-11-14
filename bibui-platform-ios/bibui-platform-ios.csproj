@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    A window host on iOS and iPadOS: a UIView in a UIWindowScene, drawn on the
+    CPU by ManagedRenderer and shown as its layer's contents, paced by a
+    CADisplayLink, with touch, hardware and on-screen keyboards, the safe area
+    and the keyboard's height.
+
+    Two layers. The input and frame logic (TouchGesture, KeyboardBridge,
+    IosMetrics) has no UIKit in it and builds for net10.0 on any OS, where
+    tests/ios-tests runs it. The UIKit layer (UIKit/) builds only for
+    net10.0-ios, which needs the iOS workload, so a Mac: it is added on macOS,
+    or anywhere with -p:BibuiIos=true. On Linux, tools/ios-typecheck compiles
+    UIKit/ against the published iOS reference assembly, so it is type-checked
+    without the workload; it is linked and run only on a Mac.
+
+    FreeType and HarfBuzz are linked into the app as static libraries
+    (native/build.sh, on a Mac; buildTransitive/Bibui.Platform.iOS.targets).
+    See README.md for what is checked where.
+  -->
+  <PropertyGroup>
+    <BibuiIos Condition="'$(BibuiIos)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">true</BibuiIos>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(BibuiIos)' == 'true'">net10.0;net10.0-ios</TargetFrameworks>
+    <AssemblyName>Bibui.Platform.iOS</AssemblyName>
+    <RootNamespace>Bibui.Platform.iOS</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Not published until it has run on a device. -->
+    <IsPackable>false</IsPackable>
+    <DefaultItemExcludes>$(DefaultItemExcludes);native/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">
+    <!-- CAFrameRateRange, UIWindowScene's screen and the trait-based dark mode. -->
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+  </PropertyGroup>
+  <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) != 'ios'">
+    <Compile Remove="UIKit/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../bibui-core/bibui-core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="buildTransitive/**" Pack="true" PackagePath="buildTransitive" />
+  </ItemGroup>
+</Project>

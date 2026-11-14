@@ -572,4 +572,35 @@ static class Tests
         c.DrawRoundRect(new Rect(3.3f, 2.3f, 43.3f, 26.3f), 6, 6, Paint.Fill(White));
         Assert(Cov(s, 3, 12) == 192 && Cov(s, 14, 2) == 191, $"{Cov(s, 3, 12)} {Cov(s, 14, 2)}");
     }
+
+    public static void CompatCircleFarBelowTheClipLeavesItAlone()
+    {
+        // A list's bullet far down a long page: stepped in 16.16 at 4×, its y
+        // past 8192 overflowed, and its chords ran down the whole clip.
+        var (s, c) = Compat();
+        c.ClipRect(new Rect(0, 0, 64, 48));
+        for (float y = 8180f; y < 8200f; y += 0.37f)
+            c.DrawRoundRect(new Rect(20.5f, y, 28f, y + 7.5f), 3.75f, 3.75f, Paint.Fill(White));
+        for (int y = 0; y < 48; y++)
+        for (int x = 0; x < 64; x++)
+            Assert(Cov(s, x, y) == 0, $"({x},{y}) is {Cov(s, x, y)}");
+    }
+
+    public static void CompatCircleFarDownDrawsAsNearTheTop()
+    {
+        // The same circle 12288 px further down covers the same pixels.
+        var s = new Surface(48, 12288 + 32);
+        var c = new Canvas(s) { Antialiasing = Antialiasing.BaselineCompatible };
+        c.Clear(Black);
+        c.DrawRoundRect(new Rect(20.5f, 10.618f, 28f, 18.118f), 3.75f, 3.75f, Paint.Fill(White));
+        c.DrawRoundRect(new Rect(20.5f, 12298.618f, 28f, 12306.118f), 3.75f, 3.75f, Paint.Fill(White));
+        int lit = 0;
+        for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 48; x++)
+        {
+            if (Cov(s, x, y) > 0) lit++;
+            Assert(Cov(s, x, y) == Cov(s, x, y + 12288), $"({x},{y}): {Cov(s, x, y)} near, {Cov(s, x, y + 12288)} far");
+        }
+        Assert(lit > 20, $"{lit} pixels lit");
+    }
 }

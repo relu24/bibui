@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tests for the iOS host's logic that needs no device: what a finger's
+       touches, a hardware keyboard's presses and the on-screen keyboard's text
+       become, and the frame from UIKit's measures. Runs on Linux, like the
+       other test programs; the UIKit layer is type-checked by tools/ios-typecheck. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>bibui-ios-tests</AssemblyName>
+    <RootNamespace>Bibui.IosTests</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../bibui-platform-ios/bibui-platform-ios.csproj" />
+  </ItemGroup>
+</Project>

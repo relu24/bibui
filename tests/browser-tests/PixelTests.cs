@@ -48,6 +48,22 @@ internal static class PixelTests
             try { CanvasPixels.BgraPremultipliedToRgba(bgra, new byte[4]); } catch (ArgumentException) { threw = true; }
             Assert.True(threw, "a destination shorter than the frame throws");
         });
+
+        t.Run("pixels: a long frame, opaque runs and translucent pixels mixed, converts as pixel by pixel", () =>
+        {
+            var random = new Random(7);
+            var pixels = new uint[1031];   // not a multiple of four: the tail too
+            for (int i = 0; i < pixels.Length; i++)
+            {
+                byte a = (i / 9) % 3 == 0 ? (byte)random.Next(256) : (byte)255;
+                pixels[i] = Bgra((byte)Math.Min(a, random.Next(256)), (byte)Math.Min(a, random.Next(256)), (byte)Math.Min(a, random.Next(256)), a);
+            }
+            var rgba = new byte[pixels.Length * 4];
+            CanvasPixels.BgraPremultipliedToRgba(MemoryMarshal.AsBytes(pixels.AsSpan()), rgba);
+            var got = MemoryMarshal.Cast<byte, uint>(rgba);
+            for (int i = 0; i < pixels.Length; i++)
+                Assert.Eq(Convert(pixels[i]), got[i], $"pixel {i}");
+        });
     }
 
     private static uint Bgra(byte b, byte g, byte r, byte a) => (uint)(b | g << 8 | r << 16 | a << 24);
