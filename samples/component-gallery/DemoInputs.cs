@@ -874,70 +874,17 @@ internal static class DemoInputs
 
     private static void ColorPickerPage(BibuiRuntime runtime, InputsState state, Action<InputsState> set)
     {
-        Heading(runtime, "Pick a color from a palette");
-        if (ColorPicker(runtime, "demo-colorpicker", state.ColorPickerValue, DefaultPalette) is { } color)
-            set(state with { ColorPickerValue = color });
+        Heading(runtime, "Pick a colour: drag in the square and the strip, type a hex, or click a preset");
+        string value = state.ColorPickerValue ?? "#3B82F6";
+        var picker = runtime.ColorPicker("demo-colorpicker", value, DefaultPalette, label: "Accent");
+        if (picker.Changed) set(state with { ColorPickerValue = picker.Value });
 
         runtime.Gap(16f);
-        runtime.Text(state.ColorPickerValue is null ? "No color selected" : $"Color: {state.ColorPickerValue}",
-            ComponentSize.Sm, state.ColorPickerValue is null ? TextColor.Secondary : TextColor.Accent);
+        runtime.Text($"Color: {picker.Value}", ComponentSize.Sm, TextColor.Accent);
         runtime.Gap(16f);
-        Heading(runtime, "Custom palette");
-        if (ColorPicker(runtime, "demo-colorpicker-custom", CustomColor, CustomPalette) is { } c) CustomColor = c;
+        Heading(runtime, "Custom palette, small");
+        CustomColor = runtime.ColorPicker("demo-colorpicker-custom", CustomColor, CustomPalette, size: ComponentSize.Sm).Value;
         runtime.Gap(16f);
-        ColorPicker(runtime, "demo-colorpicker-disabled", "#3B82F6", DefaultPalette, disabled: true);
-    }
-
-    // A trigger showing value as a swatch and its hex, which opens a popup of
-    // the palette, six to a row, under it. The colour picked, which closes it.
-    private static string? ColorPicker(BibuiRuntime runtime, string id, string? value,
-        IReadOnlyList<string> palette, bool disabled = false)
-    {
-        string popupId = id + "-popup";
-        Box trigger = PickerTrigger(runtime, id, 220f, disabled, out bool toggled);
-        if (toggled)
-            if (runtime.IsDropDownOpen(popupId)) runtime.CloseDropDown(popupId); else runtime.OpenDropDown(popupId, trigger);
-        runtime.BeginParent(trigger);
-        runtime.BeginCenterAcross();
-        Box swatch = runtime.Box().Sized(Size.Px(20f), Size.Px(20f));
-        swatch.Style.CornerRadius = 4f;
-        swatch.Style.BackgroundColor = value is null ? UiColor.SurfaceRaised : UiColor.Hex(value);
-        if (value is null) swatch.Style.BorderColor = UiColor.Border;
-        runtime.EndCenterAcross();
-        runtime.Gap(8f);
-        CentredText(runtime, value ?? "Pick a color",
-            color: disabled ? TextColor.Disabled : value is null ? TextColor.Secondary : TextColor.Primary);
-        runtime.Spacer(Size.Fill);
-        CentredIcon(runtime, "chevron-down", 14f, UiColor.TextSecondary);
-        runtime.EndParent(trigger);
-
-        string? picked = null;
-        if (BeginPopup(runtime, popupId, trigger, padding: 12f) is { } popup)
-        {
-            runtime.BeginParent(popup);
-            for (int start = 0; start < palette.Count; start += 6)
-            {
-                if (start > 0) runtime.Gap(6f);
-                var row = runtime.BeginParent(runtime.Row());
-                for (int i = start; i < Math.Min(start + 6, palette.Count); i++)
-                {
-                    if (i > start) runtime.Gap(6f);
-                    string hex = palette[i];
-                    bool chosen = string.Equals(hex, value, StringComparison.OrdinalIgnoreCase);
-                    Box option = runtime.BoxFromId($"{id}-swatch-{i}", InteractionKinds.LeftPress);
-                    if (runtime.InteractionsFor(option).Clicked) picked = hex;
-                    option.Sized(Size.Px(28f), Size.Px(28f));
-                    option.Style.CornerRadius = 4f;
-                    option.Style.BackgroundColor = UiColor.Hex(hex);
-                    option.Style.BorderWidth = chosen ? 2f : 1f;
-                    option.Style.BorderColor = chosen ? UiColor.TextPrimary : UiColor.Border;
-                }
-                runtime.EndParent(row);
-            }
-            runtime.EndParent(popup);
-            EndPopup(runtime, popup);
-        }
-        if (picked is not null) runtime.CloseDropDown(popupId);
-        return picked;
+        runtime.ColorPicker("demo-colorpicker-disabled", "#3B82F6", DefaultPalette, label: "Disabled", disabled: true);
     }
 }

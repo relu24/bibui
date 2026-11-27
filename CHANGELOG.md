@@ -8,6 +8,13 @@ All notable changes to bibui are recorded here. The format is based on
 
 ### Added
 
+- **`runtime.ColorPicker(id, value, swatches, label)`**: a swatch and its hex
+  that opens a popover with a saturation and value square, a hue strip, preset
+  swatches and a hex field (`#rrggbb` or `#rgb`). It returns a
+  `ColorPickerWidget` whose `Value` is the colour picked this frame as
+  `#rrggbb`, or the value it was given. Escape closes it. The HSV maths
+  (`ColorPicker.RgbToHsv`, `HsvToRgb`) brings every hex back to its own bytes.
+
 - **`bibui-platform-ios`** (not packaged yet): a window host for iPhone and
   iPad, written and checked as far as Linux can. `IosWindow.Open(scene)` puts
   a `BibuiView` in a `UIWindowScene`, drawn on the CPU and shown as its layer's

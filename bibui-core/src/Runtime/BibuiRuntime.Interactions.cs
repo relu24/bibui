@@ -183,7 +183,8 @@ public sealed partial class BibuiRuntime
                 else if (button == Right) interaction.RightReleased = true;
                 else interaction.MiddleReleased = true;
 
-                if (inBounds && (claims & Pressable) != 0)
+                // A click is the left button's: the other two say so with their own Released.
+                if (inBounds && button == Left && (claims & InteractionKinds.LeftPress) != 0)
                 {
                     interaction.ClickCount = 1;
                 }

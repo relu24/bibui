@@ -68,6 +68,9 @@ public sealed partial class BibuiRuntime
         if (closed) RequestFrame();
     }
 
+    /// <summary>Whether any dropdown is open: an app leaves Escape to it, which closes it.</summary>
+    public bool AnyDropDownOpen => _openDropDowns.Count > 0;
+
     /// <summary>Whether the dropdown named <paramref name="id"/> is open.</summary>
     public bool IsDropDownOpen(string id)
     {

@@ -36,6 +36,10 @@ public static class ButtonExtensions
     /// supplies needs a resting colour of the theme's to blend from, and a
     /// ghost has none.
     ///
+    /// <paramref name="emphasis"/> fills a solid button with the accent (the one
+    /// thing to press) or the destructive colour (a press that loses something),
+    /// its label in that colour's foreground. A ghost ignores it.
+    ///
     /// <paramref name="disabled"/> is a claim, not the absence of one. It
     /// reports nothing and swallows the press, so it does not fall through to
     /// whatever is beneath.
@@ -45,7 +49,8 @@ public static class ButtonExtensions
         ReadOnlySpan<char> label,
         bool ghost = false,
         bool disabled = false,
-        ComponentSize size = ComponentSize.Md)
+        ComponentSize size = ComponentSize.Md,
+        ButtonEmphasis emphasis = ButtonEmphasis.None)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(id);
@@ -68,9 +73,22 @@ public static class ButtonExtensions
         style.Padding = EdgeInsets.Symmetric(horizontal: padX, vertical: theme.Density.Of(PadY));
         style.BorderWidth = theme.Borders.Width;
 
+        UiColor labelColor = disabled ? TextColor.Disabled : TextColor.Primary;
         if (ghost)
         {
-                style.HoverBackgroundColor = UiColor.SurfaceRaised;
+            style.HoverBackgroundColor = UiColor.SurfaceRaised;
+        }
+        else if (emphasis != ButtonEmphasis.None)
+        {
+            // A filled button: the colour at rest, a shade of it hovered, no edge of the theme's.
+            (UiColor fill, UiColor hover, UiColor ink) = emphasis == ButtonEmphasis.Primary
+                ? (UiColor.Accent, UiColor.AccentHover, UiColor.AccentForeground)
+                : (UiColor.Destructive, UiColor.Destructive.WithAlpha(0.85f), UiColor.DestructiveForeground);
+            style.BackgroundColor = disabled ? fill.WithAlpha(0.4f) : fill;
+            style.BorderColor = style.BackgroundColor;
+            if (!disabled) style.HoverBackgroundColor = style.HoverBorderColor = hover;
+            style.Draw = DrawFlags.Border | DrawFlags.Background;
+            labelColor = disabled ? ink.WithAlpha(0.7f) : ink;
         }
         else
         {
@@ -86,8 +104,11 @@ public static class ButtonExtensions
         box.ChildLayoutAxis = LayoutAxis.X;
         box.SizeX = box.SizeY = SemanticSize.ChildrenSum();
         using (runtime.Parent(box))
-            runtime.Text(label, size, disabled ? TextColor.Disabled : TextColor.Primary);
+            runtime.Text(label, size, labelColor);
 
         return new BibuiWidget(box, interaction);
     }
 }
+
+/// <summary>How much a solid button stands out: not at all, as the one to press, or as one that loses something.</summary>
+public enum ButtonEmphasis { None, Primary, Danger }

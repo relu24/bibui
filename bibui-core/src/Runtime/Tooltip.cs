@@ -42,7 +42,13 @@ public static class Tooltip
             float height = runtime.Fonts.LineHeight(runtime.FontInScope(ComponentSize.Sm)) + 2f * PadY;
             float above = anchor.Rect.Y - Gap - height;
             float y = above >= 0f ? above : anchor.Rect.Y + anchor.Extent.Y + Gap;
-            root.At(anchor.Rect.X + anchor.Extent.X / 2f, y);
+            // Its left edge at the anchor's middle, but never past the window's right edge: a tip on
+            // something at the edge would be cut off.
+            var font = runtime.FontInScope(ComponentSize.Sm);
+            float width = Bibui.Text.TextLayer.WidthFromChars(runtime.Fonts, text.ToString(),
+                Bibui.Text.TextLayer.StyleFromFont(runtime.Fonts, font, font.Scale), font.Scale) + 2f * PadX;
+            float x = MathF.Max(0f, MathF.Min(anchor.Rect.X + anchor.Extent.X / 2f, runtime.SurfaceWidth - width - Gap));
+            root.At(x, y);
         }
 
         Box pill;

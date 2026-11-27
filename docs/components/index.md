@@ -74,6 +74,7 @@ change. Each page names the fixture it shows.
 | [Toggle and ToggleGroup](toggle.md) | A button that stays pressed, and a segmented control | `BibuiWidget`, `ToggleGroupWidget` |
 | [Slider](slider.md) | A value on a track | `SliderWidget` |
 | [Select](select.md) | A trigger that opens a list | `SelectScope` → `Box` |
+| [ColorPicker](color-picker.md) | A swatch and its hex that opens a square, a hue strip, presets and a hex field | `ColorPickerWidget` |
 | [TextField](text-field.md) | Single-line, ellipsis and multi-line text, and the input look | `BibuiWidget` |
 | [StyledTextField](styled-text-field.md) | A multi-line field with ranges in colours and weights of their own | `BibuiWidget` |
 | [Tabs](tabs.md) | A strip of tabs and the panel under it | `TabsWidget`, `Box` |

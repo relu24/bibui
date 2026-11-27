@@ -524,6 +524,26 @@ Run("Create: runtime.Button is a button the caller asks about", () =>
     Eq("add", Nodes.FindById(runtime.Root, "add")?.Id, "the button keeps the id it was given");
 });
 
+Run("Interactions: a right click is not a click, on a box that takes both buttons", () =>
+{
+    var runtime = BibuiRuntime.Create();
+    int clicks = 0, rights = 0;
+    runtime.SetBuild(() =>
+    {
+        var cell = runtime.BoxFromId("cell", InteractionKinds.LeftPress | InteractionKinds.RightPress).Sized(Size.Px(100f), Size.Px(100f));
+        var i = runtime.InteractionsFor(cell);
+        if (i.Clicked) clicks++;
+        if (i.RightReleased) rights++;
+        return Layer(null, cell).Sized(Size.Px(400f), Size.Px(200f));
+    }, TestBuild.Window(400, 200));
+    runtime.Step();
+    PressAndRelease(runtime, 20f, 20f, MouseButton.Right);
+    Eq(0, clicks, "the right button pressed and released on it");
+    Eq(1, rights, "and it came up as the right button's");
+    PressAndRelease(runtime, 20f, 20f);
+    Eq(1, clicks, "the left button pressed and released on it");
+});
+
 // A finger's tap comes as a press and a release in one frame. The view reads the
 // press itself (to select), and that read consumes it: TextClicked is how its
 // caller hears of the click, where asking the node again would not.
@@ -7402,6 +7422,27 @@ Run("Popover: its open panel blocks the box beneath it, and only there", () =>
     Eq(1, beneath, "a press beside it does");
 });
 
+Run("Tooltip: on something at the window's right edge, it stays inside the window", () =>
+{
+    var runtime = BibuiRuntime.Create();
+    Box? pill = null;
+    runtime.SetBuild(() =>
+    {
+        var page = runtime.Row().Sized(Size.Fill, Size.Fill);
+        using (runtime.Parent(page))
+        {
+            runtime.Spacer(Size.Fill);
+            var edge = runtime.Box().Sized(Size.Px(20f), Size.Px(20f));
+            pill = Bibui.Core.Runtime.Tooltip.Build(runtime, "A tip much wider than what it is on", edge);
+        }
+        return page;
+    }, TestBuild.Window(400, 300));
+    runtime.Step();
+    runtime.Step();
+    IsTrue(pill!.Extent.X > 100f, "the tooltip was drawn, wider than what it is on");
+    IsTrue(pill.Rect.X + pill.Extent.X <= 400f, $"its right edge {pill.Rect.X + pill.Extent.X} is inside the window");
+});
+
 Run("Tooltip: claims nothing, so a press on it reaches what is beneath", () =>
 {
     var runtime = BibuiRuntime.Create();
@@ -8803,6 +8844,9 @@ Console.WriteLine("Splitter");
 SplitterTests.Register(Run);
 PointerShapeTests.Register(Run);
 ControlTokensTests.Register(Run);
+Console.WriteLine();
+Console.WriteLine("Colour picker");
+ColorPickerTests.Register(Run);
 Console.WriteLine();
 Console.WriteLine("Text field editing");
 TextFieldEditTests.Register(Run);

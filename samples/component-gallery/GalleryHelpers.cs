@@ -37,7 +37,7 @@ internal static class GalleryHelpers
     "DatePicker"       => "A field showing a date, which opens a month to pick another from.",
     "Calendar"         => "A month of days to pick one from, stepping a month at a time.",
     "TimePicker"       => "A field showing a time, which opens hours and minutes to step through.",
-    "ColorPicker"      => "A field showing a colour, which opens a palette to pick another from.",
+    "ColorPicker"      => "runtime.ColorPicker: a swatch and its hex, which opens a square, a hue strip, a hex field and presets to pick another colour in.",
     "Text"             => "runtime.Text: one run of text, in a size and a colour from the theme.",
     "Badge"            => "Badge.Build: a short label in a coloured pill, for a status or a count.",
     "Avatar"           => "Avatar.Build: a round mark for a person, from their initials.",
