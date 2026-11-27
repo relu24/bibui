@@ -8,6 +8,21 @@ All notable changes to bibui are recorded here. The format is based on
 
 ### Added
 
+- **Motion for a caller that describes each frame whole**:
+  `runtime.AnimateLayout(id, box, transition)` paints a box where it was laid
+  out last frame and slides it to its new slot (measured in the content of
+  the views that scroll, and by its own move only inside a box that slides
+  too); `runtime.Animate(id, property, ReadOnlySpan<float>, transition)` eases
+  a row of numbers together on one leg; `runtime.Cue(id, value, transition)`
+  runs from 0 to 1 once each time a value changes, and `Cues.Flip`,
+  `Cues.Shake` and `Cues.Pulse` turn its progress into a card turning, a
+  shake and a pulse. All arrive in one step under `ReducedMotion`.
+  `AnimateLayout(..., within: box)` measures from a box around it, so what
+  moves the whole of it (a page laid out at another width) does not slide.
+
+- **The managed rasterizer draws text squeezed along one axis** (a card
+  turning over) narrower, where it left it out.
+
 - **`runtime.ColorPicker(id, value, swatches, label)`**: a swatch and its hex
   that opens a popover with a saturation and value square, a hue strip, preset
   swatches and a hex field (`#rrggbb` or `#rgb`). It returns a

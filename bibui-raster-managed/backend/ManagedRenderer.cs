@@ -432,8 +432,11 @@ public sealed class ManagedRenderer : IDisposable
     }
 
     // Glyph masks are placed in device pixels, so the text origin goes through
-    // the transform. A uniform scale scales the strike; anything with rotation
-    // or skew is not drawn (bibui never rotates text). Masks and their blend are
+    // the transform. A uniform scale scales the strike; a scale that differs
+    // along x and y (a card turning over, squeezed across) places the glyphs
+    // along each axis by its own and draws them at the smaller, so text narrows
+    // with what it is on instead of vanishing. Anything with rotation or skew is
+    // not drawn (bibui never rotates text). Masks and their blend are
     // the edges the text layer asks for: subpixel ones for an RGB-striped panel.
     private void Glyphs(Canvas c, in DrawOp op, DrawList list)
     {
@@ -442,17 +445,19 @@ public sealed class ManagedRenderer : IDisposable
         if (glyphs.IsEmpty) return;
         var m = c.Matrix;
         var origin = Vector2.Transform(new Vector2(op.A, op.B), m);
-        float s = m.M11;
-        if (!(m.M12 == 0 && m.M21 == 0 && m.M11 == m.M22 && m.M11 > 0)) return;
+        if (!(m.M12 == 0 && m.M21 == 0 && m.M11 > 0 && m.M22 > 0)) return;
+        float s = MathF.Min(m.M11, m.M22);
+        // Squeezed to under a pixel, there is nothing to read.
+        if (m.M11 != m.M22 && op.C * s < 1f) return;
 
         var strike = Strike(list.FaceAt(op.Resource), op.C, s);
         if (_placed.Length < glyphs.Length) _placed = new PlacedGlyph[Math.Max(glyphs.Length, _placed.Length * 2)];
         int n;
-        if (s == 1f) n = GlyphMasks.PlacedFromGlyphs(_glyphs, strike, glyphs, positions, origin.X, origin.Y, _placed.AsSpan(0, glyphs.Length), list.TextAntialias);
+        if (m.M11 == 1f && m.M22 == 1f) n = GlyphMasks.PlacedFromGlyphs(_glyphs, strike, glyphs, positions, origin.X, origin.Y, _placed.AsSpan(0, glyphs.Length), list.TextAntialias);
         else
         {
             Span<Vector2> scaled = glyphs.Length <= 256 ? stackalloc Vector2[glyphs.Length] : new Vector2[glyphs.Length];
-            for (int i = 0; i < scaled.Length; i++) scaled[i] = positions[i] * s;
+            for (int i = 0; i < scaled.Length; i++) scaled[i] = new Vector2(positions[i].X * m.M11, positions[i].Y * m.M22);
             n = GlyphMasks.PlacedFromGlyphs(_glyphs, strike, glyphs, scaled, origin.X, origin.Y, _placed.AsSpan(0, glyphs.Length), list.TextAntialias);
         }
 

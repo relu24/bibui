@@ -395,6 +395,60 @@ public readonly record struct PresenceStyle
 }
 
 /// <summary>
+/// A one-shot run as <c>BibuiRuntime.Cue</c> hands it back: how far through it
+/// is (1 at rest; a spring may pass 1 on its way) and, while it runs, the value
+/// that changed to start it.
+/// </summary>
+public readonly record struct Cue(float Progress, string? From)
+{
+    /// <summary>Whether it is under way: something to draw differently.</summary>
+    public bool Running => From is not null;
+}
+
+/// <summary>
+/// What a cue's progress looks like, as pure functions of it: a card turning,
+/// a field shaking, a cell pulsing. Each is at rest at 0 and 1, so a cue at
+/// rest draws the thing as it is.
+/// </summary>
+public static class Cues
+{
+    /// <summary>
+    /// The horizontal scale of a card turning over about its vertical axis:
+    /// 1 at the start, nothing half way (edge on), 1 again at the end. Show the
+    /// side it turned from while <see cref="FlipShowsFrom"/>, the new one after.
+    /// </summary>
+    public static float Flip(float progress)
+    {
+        float p = Math.Clamp(progress, 0f, 1f);
+        return MathF.Abs(MathF.Cos(MathF.PI * p));
+    }
+
+    /// <summary>Whether a flip at <paramref name="progress"/> is in its first half, showing the side it turned from.</summary>
+    public static bool FlipShowsFrom(float progress) => progress < 0.5f;
+
+    /// <summary>
+    /// The sideways offset, in px, of a shake: <paramref name="swings"/> swings
+    /// either way, <paramref name="distance"/> at first and dying away, at rest
+    /// at 0 and 1.
+    /// </summary>
+    public static float Shake(float progress, float distance = 8f, int swings = 3)
+    {
+        float p = Math.Clamp(progress, 0f, 1f);
+        return distance * (1f - p) * MathF.Sin(2f * MathF.PI * swings * p);
+    }
+
+    /// <summary>
+    /// The scale of a pulse: up by <paramref name="amount"/> half way and back,
+    /// 1 at 0 and at 1.
+    /// </summary>
+    public static float Pulse(float progress, float amount = 0.12f)
+    {
+        float p = Math.Clamp(progress, 0f, 1f);
+        return 1f + amount * MathF.Sin(MathF.PI * p);
+    }
+}
+
+/// <summary>
 /// Colour mixing in Oklab, where equal steps look equal: a crossfade between
 /// two colours passes through what the eye expects instead of the muddy middle
 /// a channel-by-channel blend of sRGB gives.

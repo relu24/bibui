@@ -4,6 +4,7 @@ using Bibui.Core.Runtime;
 using Bibui.Core.TextEdit;
 using Bibui.Core.Theming;
 using Bibui.Raster.Skia;
+using Bibui.Raster.Managed.Backend;
 using Bibui.Core.Runtime.Platform;
 
 /// <summary>
@@ -569,6 +570,41 @@ static class MotionTests
             Eq(((byte)255, (byte)0, (byte)0), Pixel(frame, 65, 65), "on both sides");
         });
 
+        run("Transform: text squeezed across (a card turning over) is drawn narrower by the managed rasterizer, not left out", () =>
+        {
+            float squeeze = 1f;
+            var runtime = BibuiRuntime.Create();
+            runtime.SetBuild(() =>
+            {
+                var root = new Box { ChildLayoutAxis = LayoutAxis.Y, Style = new Style { BackgroundColor = "#000000" } }.Sized(Size.Fill, Size.Fill);
+                using (runtime.Parent(root))
+                {
+                    var card = runtime.Box().Sized(Size.Px(200f), Size.Px(60f));
+                    card.Style.Scale = new Vector2(squeeze, 1f);
+                    using (runtime.Parent(card)) runtime.Text("WWWWWWWW", ComponentSize.Lg, "#FFFFFF");
+                }
+                return root;
+            }, TestBuild.Window(200, 60));
+            using var managed = new ManagedRenderer();
+            // Lit pixels, and how far across they reach.
+            (int Lit, int Left, int Right) Ink()
+            {
+                var f = runtime.Frame(managed.Draw);
+                int lit = 0, left = f.Width, right = -1;
+                for (int y = 0; y < f.Height; y++)
+                    for (int x = 0; x < f.Width; x++)
+                        if (Pixel(f, x, y).R > 128) { lit++; left = Math.Min(left, x); right = Math.Max(right, x); }
+                return (lit, left, right);
+            }
+            var whole = Ink();
+            squeeze = 0.5f;
+            var half = Ink();
+            IsTrue(whole.Lit > 100, $"drawn at rest ({whole.Lit} px)");
+            IsTrue(half.Lit > whole.Lit / 8, $"drawn squeezed too ({half.Lit} px, {whole.Lit} at rest)");
+            IsTrue(half.Right - half.Left < (whole.Right - whole.Left) * 0.7f, $"and narrower: {half.Right - half.Left} px across, {whole.Right - whole.Left} at rest");
+            IsTrue(half.Left > whole.Left, "towards the middle of the card");
+        });
+
         run("Transform: the pointer finds a box where it is drawn, not where it was laid out", () =>
         {
             bool pressed = false;
@@ -677,6 +713,203 @@ static class MotionTests
         });
 
         // ── Reduced motion ──────────────────────────────────────────────────
+
+        // ── Layout motion, tweens and cues ──────────────────────────────────
+
+        run("AnimateLayout: first laid out it is where it is; moved, it is painted where it was and slides there", () =>
+        {
+            float above = 0f;
+            Box card = null!;
+            var tr = Transition.Timed(0.2f, Easing.Linear);
+            var runtime = BibuiRuntime.Create();
+            runtime.SetBuild(() =>
+            {
+                var root = new Box { ChildLayoutAxis = LayoutAxis.Y, Style = new Style { BackgroundColor = "#000000" } }.Sized(Size.Fill, Size.Fill);
+                UiNode.PushIntoParent(root, new Box().Sized(Size.Px(10f), Size.Px(above)));
+                card = new Box { Style = new Style { BackgroundColor = "#FF0000" } }.Sized(Size.Px(40f), Size.Px(20f));
+                runtime.AnimateLayout("card", card, tr);
+                UiNode.PushIntoParent(root, card);
+                return root;
+            }, TestBuild.Window(200, 100));
+            var frame = runtime.Frame();
+            Eq(Vector2.Zero, card.Style.Translate, "not moved on its first frame");
+            Eq(((byte)255, (byte)0, (byte)0), Pixel(frame, 20, 10), "drawn at the top");
+
+            above = 60f;
+            frame = runtime.Frame();
+            Eq(60f, card.Rect.Y, "its slot moved at once");
+            Eq(-60f, card.Style.Translate.Y, "but it is painted where it was");
+            Eq(((byte)255, (byte)0, (byte)0), Pixel(frame, 20, 10), "still at the top on the frame it moved");
+            Eq(((byte)0, (byte)0, (byte)0), Pixel(frame, 20, 70), "not yet in its slot");
+
+            Frames(runtime, 6);   // half of 0.2 s at 60 Hz
+            Near(-30f, card.Style.Translate.Y, 0.6f, "half way at half time");
+            Frames(runtime, 7);
+            Eq(Vector2.Zero, card.Style.Translate, "arrived");
+            Eq(((byte)255, (byte)0, (byte)0), Pixel(runtime.Frame(), 20, 70), "drawn in its slot");
+        });
+
+        run("AnimateLayout: a view scrolling does not make what is on it slide", () =>
+        {
+            float scrolled = 0f;
+            Box card = null!;
+            var runtime = BibuiRuntime.Create();
+            runtime.SetBuild(() =>
+            {
+                var root = Root();
+                var view = new Box { ChildLayoutAxis = LayoutAxis.Y, AllowOverflowY = true, ViewOffset = new Vector2(0f, scrolled) }.Sized(Size.Fill, Size.Px(100f));
+                UiNode.PushIntoParent(root, view);
+                UiNode.PushIntoParent(view, new Box().Sized(Size.Px(10f), Size.Px(50f)));
+                card = new Box().Sized(Size.Px(40f), Size.Px(20f));
+                runtime.AnimateLayout("card", card, Transition.Timed(0.2f));
+                UiNode.PushIntoParent(view, card);
+                return root;
+            }, TestBuild.Window(200, 100));
+            Frames(runtime, 2);
+            scrolled = 30f;
+            Frames(runtime, 2);
+            Eq(20f, card.Rect.Y, "scrolled up by 30");
+            Eq(Vector2.Zero, card.Style.Translate, "and painted there, not sliding");
+        });
+
+        run("AnimateLayout: within a box, what moves the whole box moves it at once; a move inside it slides", () =>
+        {
+            float above = 0f, inside = 0f;
+            Box card = null!;
+            var runtime = BibuiRuntime.Create();
+            runtime.SetBuild(() =>
+            {
+                var root = Root();
+                UiNode.PushIntoParent(root, new Box().Sized(Size.Px(10f), Size.Px(above)));
+                var block = new Box { ChildLayoutAxis = LayoutAxis.Y }.Sized(Size.Fill, Size.Fit);
+                UiNode.PushIntoParent(root, block);
+                UiNode.PushIntoParent(block, new Box().Sized(Size.Px(10f), Size.Px(inside)));
+                card = new Box().Sized(Size.Px(40f), Size.Px(20f));
+                runtime.AnimateLayout("card", card, Transition.Timed(0.2f), within: block);
+                UiNode.PushIntoParent(block, card);
+                return root;
+            }, TestBuild.Window(200, 100));
+            Frames(runtime, 2);
+            above = 30f;
+            Frames(runtime, 1);
+            Eq(Vector2.Zero, card.Style.Translate, "the block moved, and the card with it");
+            inside = 30f;
+            Frames(runtime, 1);
+            Eq(-30f, card.Style.Translate.Y, "a move inside the block slides");
+        });
+
+        run("AnimateLayout: inside a box that slides, a box slides by its own move only", () =>
+        {
+            float above = 0f;
+            Box outer = null!, inner = null!;
+            var runtime = BibuiRuntime.Create();
+            runtime.SetBuild(() =>
+            {
+                var root = Root();
+                UiNode.PushIntoParent(root, new Box().Sized(Size.Px(10f), Size.Px(above)));
+                outer = new Box { ChildLayoutAxis = LayoutAxis.Y }.Sized(Size.Px(100f), Size.Fit);
+                inner = new Box().Sized(Size.Px(40f), Size.Px(20f));
+                // The inner one asked first: the order asked is not the order applied.
+                runtime.AnimateLayout("inner", inner, Transition.Timed(0.2f));
+                runtime.AnimateLayout("outer", outer, Transition.Timed(0.2f));
+                UiNode.PushIntoParent(outer, inner);
+                UiNode.PushIntoParent(root, outer);
+                return root;
+            }, TestBuild.Window(200, 100));
+            Frames(runtime, 2);
+            above = 50f;
+            Frames(runtime, 3);
+            IsTrue(outer.Style.Translate.Y < -1f, $"the outer box slides ({outer.Style.Translate.Y})");
+            Near(0f, inner.Style.Translate.Y, 0.01f, "the inner one rides along, not twice");
+        });
+
+        run("Animate(span): a row of numbers arrives together; a row of another length is there at once", () =>
+        {
+            float[] target = [0f, 10f];
+            float[] got = [];
+            var tr = Transition.Timed(0.2f, Easing.Linear);
+            var runtime = Asking(rt => got = rt.Animate("bars", "values", target, tr).ToArray());
+            runtime.Step();
+            Eq("0,10", string.Join(",", got), "at its target when first asked");
+
+            target = [100f, 20f];
+            Frames(runtime, 7);   // the frame that changed it, and six on: half of 0.2 s
+            Near(50f, got[0], 0.01f, "the first half way");
+            Near(15f, got[1], 0.01f, "the second as far along its own way");
+
+            target = [0f, 0f];
+            Frames(runtime, 1);
+            Near(100f * 7f / 12f, got[0], 0.01f, "turned back from where it had got to (seven twelfths), not jumped");
+            Frames(runtime, 14);
+            Eq("0,0", string.Join(",", got), "arrived");
+
+            target = [1f, 2f, 3f];
+            Frames(runtime, 1);
+            Eq("1,2,3", string.Join(",", got), "another length has nothing to ease from");
+        });
+
+        run("Cue: at rest when first asked and while its value stays; a change runs it from 0 to 1 once", () =>
+        {
+            string side = "front";
+            Cue cue = default;
+            var tr = Transition.Timed(0.2f, Easing.Linear);
+            var runtime = Asking(rt => cue = rt.Cue("card", side, tr));
+            Frames(runtime, 3);
+            IsTrue(!cue.Running && cue.Progress == 1f, "at rest");
+
+            side = "back";
+            runtime.Step();
+            IsTrue(cue.Running && cue.Progress == 0f, $"starts on the frame it changed ({cue.Progress})");
+            Eq("front", cue.From, "from the side it showed");
+            Frames(runtime, 6);
+            Near(0.5f, cue.Progress, 0.01f, "half way at half time");
+            Frames(runtime, 7);
+            IsTrue(!cue.Running && cue.Progress == 1f, "done, once");
+            Eq(null, cue.From, "and nothing to turn from");
+        });
+
+        run("Cues: a flip, a shake and a pulse are at rest at both ends; a flip is edge on half way", () =>
+        {
+            foreach (float p in new[] { 0f, 1f })
+            {
+                Near(1f, Cues.Flip(p), 1e-5f, $"flip at {p}");
+                Near(0f, Cues.Shake(p), 1e-4f, $"shake at {p}");
+                Near(1f, Cues.Pulse(p), 1e-5f, $"pulse at {p}");
+            }
+            Near(0f, Cues.Flip(0.5f), 1e-5f, "edge on half way");
+            IsTrue(Cues.FlipShowsFrom(0.3f) && !Cues.FlipShowsFrom(0.7f), "the old side first, then the new");
+            IsTrue(MathF.Abs(Cues.Shake(1f / 12f)) > 4f, "a shake moves early on");
+            Near(1.12f, Cues.Pulse(0.5f), 1e-5f, "a pulse is largest half way");
+        });
+
+        run("ReducedMotion: a layout move, a row of numbers and a cue are there in the frame they change", () =>
+        {
+            float above = 0f;
+            float[] target = [0f];
+            float got = -1f;
+            string side = "a";
+            Cue cue = default;
+            Box card = null!;
+            var runtime = BibuiRuntime.Create();
+            runtime.SetBuild(() =>
+            {
+                got = runtime.Animate("r", "v", target, Transition.Timed(1f))[0];
+                cue = runtime.Cue("r", side, Transition.Timed(1f));
+                var root = Root();
+                UiNode.PushIntoParent(root, new Box().Sized(Size.Px(10f), Size.Px(above)));
+                card = new Box().Sized(Size.Px(40f), Size.Px(20f));
+                runtime.AnimateLayout("r", card, Transition.Timed(1f));
+                UiNode.PushIntoParent(root, card);
+                return root;
+            }, TestBuild.Window(200, 100));
+            runtime.ReducedMotion = true;
+            Frames(runtime, 2);
+            above = 40f; target = [5f]; side = "b";
+            Frames(runtime, 1);   // in the frame it changed: no frame of the old place, numbers or side
+            Eq(Vector2.Zero, card.Style.Translate, "the layout move");
+            Eq(5f, got, "the row of numbers");
+            IsTrue(!cue.Running, "the cue");
+        });
 
         run("ReducedMotion: timed, spring, presence, list, colour and plain Animate all arrive in one frame", () =>
         {

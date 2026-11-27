@@ -698,6 +698,21 @@ its subtree when it is painted, not when it is laid out, so nothing around it
 moves; the pointer finds it where it is drawn. `runtime.SetTheme(theme,
 transition)` crossfades every colour from the old theme to the new one.
 
+A box laid out somewhere new can slide there instead of jumping, a row of
+numbers can ease as one, and a value that changes can start a one-shot run:
+
+```csharp
+// Painted where it was laid out last frame, sliding to its new slot (a card moved to another column).
+runtime.AnimateLayout("card-" + card.Id, box, Transition.OnSpring(Spring.Snappy));
+
+// A chart's bars, eased together to new values.
+ReadOnlySpan<float> shown = runtime.Animate("chart", "bars", values, Transition.Timed(0.3f, Easing.EaseOut));
+
+// A card that turns over when the side it shows changes: 0 to 1 once, at rest otherwise.
+Cue turn = runtime.Cue("card", side);
+box.Style.Scale = new Vector2(Cues.Flip(turn.Progress), 1f);   // Cues.Shake and Cues.Pulse too
+```
+
 `runtime.ReducedMotion` (or `BIBUI_REDUCED_MOTION=1`) makes all of it, hover
 and the renderer's own eased values included, arrive in one step.
 

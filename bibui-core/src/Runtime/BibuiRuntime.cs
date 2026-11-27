@@ -236,6 +236,7 @@ public sealed partial class BibuiRuntime
         Window = window;
 
         _fileDragOwner = null;
+        _layoutMotion.Clear();
         if (events is not null) ApplyInput(events);
         _frameTheme = PaintedTheme(_theme);
         if (!ReferenceEquals(_slotTypography, _frameTheme.Typography))
@@ -295,6 +296,8 @@ public sealed partial class BibuiRuntime
         TextLayer.RunsBegin(_fonts);
         LayoutSolver.Layout(tree, System.Numerics.Vector2.Zero,
             new System.Numerics.Vector2(window.LogicalWidth, window.LogicalHeight), _measure);
+        // Boxes that slide from where they were laid out last: moved before the pointer's map of what is drawn where.
+        ApplyLayoutMotion();
         _pointerTransforms = PointerTransforms(tree, _pointerTransforms);
         SettleTextInput();
 
