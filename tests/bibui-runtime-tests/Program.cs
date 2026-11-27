@@ -7560,6 +7560,65 @@ Run("LinesFromText: by characters, a line holds what fits and the next starts wh
     IsTrue(narrow[0].End == 1 && narrow[0].Next == 1 && narrow[1].Start == 1, "a line too narrow for anything still holds one character");
 });
 
+Run("LinesFromText: WordsOrCharacters breaks between words, and a word wider than the line where it reaches the edge", () =>
+{
+    var runtime = BibuiRuntime.Create();
+    var font = runtime.FontInScope();
+    var style = TextLayer.StyleFromFont(runtime.Fonts, font, font.Scale);
+    float W(ReadOnlySpan<char> s) => TextLayer.WidthFromChars(runtime.Fonts, s, style, font.Scale);
+    const string text = "a Donaudampfschifffahrtsgesellschaft b c";
+    float width = W("a Donau") + 0.5f;
+
+    var lines = LinesAt(runtime, text, font, width, TextWrap.WordsOrCharacters);
+    Eq("a", text[lines[0].Start..lines[0].End], "the word after a breaks the line before it, as by words");
+    IsTrue(lines.Length >= 4, $"the long word is cut into lines of its own, got {lines.Length}");
+    IsTrue(lines.All(l => W(text.AsSpan(l.Start..l.End)) <= width), "every line fits");
+    int b = text.IndexOf(" b") + 1;
+    IsTrue(lines.Any(l => l.Start < b - 1 && l.End > b), "b follows the word's last piece on its line, between words: "
+        + string.Join("|", lines.Select(l => text[l.Start..l.End])));
+    for (int i = 2; i < lines.Length - 1; i++)
+        Eq(lines[i - 1].End, lines[i].Start, "the word's pieces follow one another");
+
+    // Words alone leave it one line, wider than the width; what fits is the same either way.
+    Eq(2, LinesAt(runtime, text, font, width)[1].Start, "by words it is one line of its own");
+    Eq("0..3,4..7", string.Join(",", LinesAt(runtime, "one two", font, W("one") + 0.5f, TextWrap.WordsOrCharacters).Select(l => $"{l.Start}..{l.End}")),
+        "words that fit break as by words");
+
+    // The same in a text of several styles.
+    ReadOnlySpan<StyleRun> runs = [new StyleRun(0, style)];
+    var styled = TextLayer.LinesFromText(runtime.Fonts, text, runs, font.Scale, width, TextWrap.WordsOrCharacters).ToArray();
+    Eq(string.Join(",", lines.Select(l => $"{l.Start}..{l.End}")), string.Join(",", styled.Select(l => $"{l.Start}..{l.End}")), "styled, the same lines");
+});
+
+Run("Switch: a label wider than maxWidth wraps under the track, its first line beside it", () =>
+{
+    const string label = "Show the interest saved by every extra payment";
+    var runtime = BibuiRuntime.Create();
+    runtime.SetBuild(() =>
+    {
+        Box root = runtime.Box();
+        root.ChildLayoutAxis = LayoutAxis.Y;
+        root.SizeX = root.SizeY = SemanticSize.ChildrenSum();
+        using (runtime.Parent(root)) runtime.Switch("sw", on: false, label: label, maxWidth: 200f);
+        return root;
+    }, TestBuild.Window(400, 200, 1f));
+    runtime.Step();
+    var row = Nodes.FindById(runtime.Root, "rowsw")!;
+    IsTrue(row.Extent.X <= 200.5f, $"the switch and its label within 200 px: {row.Extent.X}");
+    IsTrue(row.Extent.Y > 40f, $"the label takes more than one line: {row.Extent.Y}");
+
+    var one = BibuiRuntime.Create();
+    one.SetBuild(() =>
+    {
+        Box root = one.Box();
+        root.SizeX = root.SizeY = SemanticSize.ChildrenSum();
+        using (one.Parent(root)) one.Switch("sw", on: false, label: label);
+        return root;
+    }, TestBuild.Window(600, 200, 1f));
+    one.Step();
+    Eq(24f, Nodes.FindById(one.Root, "rowsw")!.Extent.Y, "without maxWidth, one line the track's height");
+});
+
 // ── TextField ────────────────────────────────────────────────────────────────
 
 // A field in a 300 px parent with no padding, which a press focuses; with

@@ -773,7 +773,8 @@ public static class TextLayer
     /// as many words as fit, from its first word with text, and a word wider than
     /// the width is a line of its own, not broken. The space a line breaks at
     /// belongs to neither line; spaces with no text after them on their line are
-    /// that line's. <see cref="TextWrap.Characters"/> is greedy at clusters
+    /// that line's (under <see cref="TextWrap.WordsOrCharacters"/>, a line's first
+    /// word wider than the width is broken as Characters breaks it). <see cref="TextWrap.Characters"/> is greedy at clusters
     /// (<see cref="ScanCluster"/>), at least one a line. Either way a line break
     /// (\n, \r, \r\n) always ends a line, and a blank line is a line of its own.</para>
     /// </summary>
@@ -822,6 +823,9 @@ public static class TextLayer
                 word = WidthOfRuns(f, RunsFromChars(f, chars[wordStart..i], style), 1f);
             }
             float w = textStart < 0 ? word : lineWidth + space + word;
+            // The line's first word, wider than the line: broken where it reaches the edge.
+            if (textStart < 0 && wrap == TextWrap.WordsOrCharacters && !Fits(w / scale, width))
+                return LineFromText(f, chars, style, scale, width, TextWrap.Characters, at);
             if (textStart >= 0 && !Fits(w / scale, width))
             {
                 // Breaks before this word, past the space, when text follows on the
@@ -941,6 +945,7 @@ public static class TextLayer
         int after = end == chars.Length ? end
             : chars[end] == '\r' && end + 1 < chars.Length && chars[end + 1] == '\n' ? end + 2 : end + 1;
         run = RunFrom(styles, run, at);
+        int runAtStart = run;
 
         if (wrap == TextWrap.Characters)
         {
@@ -973,6 +978,11 @@ public static class TextLayer
             int runBefore = run;
             float word = WordOfRuns(f, chars, styles, ref run, ref i, end);
             float w = textStart < 0 ? word : lineWidth + space + word;
+            if (textStart < 0 && wrap == TextWrap.WordsOrCharacters && !Fits(w / scale, width))
+            {
+                run = runAtStart;
+                return LineOfRuns(f, chars, styles, scale, width, TextWrap.Characters, at, ref run);
+            }
             if (textStart >= 0 && !Fits(w / scale, width))
             {
                 // The next line starts back at this word, its runs walked into.

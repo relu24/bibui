@@ -37,9 +37,15 @@ public static class SwitchExtensions
     ///
     /// <paramref name="height"/> is the track's height in pixels, and the
     /// height of the row with its label; every other size is a fraction of it.
+    ///
+    /// <paramref name="maxWidth"/> is the most the switch and its label may take
+    /// across: a label longer than the room beside the track wraps onto more
+    /// lines (between words, a word too long for the room broken), the first
+    /// beside the track and the rest under it. Unbounded by default, a label
+    /// is one line.
     /// </summary>
     public static BibuiWidget Switch(this BibuiRuntime runtime, string id, bool on, ReadOnlySpan<char> label = default, bool disabled = false,
-        float height = 24f)
+        float height = 24f, float maxWidth = float.PositiveInfinity)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(id);
@@ -111,14 +117,30 @@ public static class SwitchExtensions
         // The label in a cell the track's height, centred in it by a spring
         // above and below: the cell has a size, so the springs have a share.
         runtime.Gap(height / 3f);
+        UiColor ink = disabled ? TextColor.Disabled : TextColor.Primary;
         Box cell = runtime.Box();
         cell.ChildLayoutAxis = LayoutAxis.Y;
         cell.SizeX = SemanticSize.ChildrenSum();
         cell.SizeY = SemanticSize.Pixels(height);
         runtime.BeginParent(cell);
-        runtime.BeginCenter();
-        runtime.Text(label, textColor: disabled ? TextColor.Disabled : TextColor.Primary);
-        runtime.EndCenter();
+        // Wider than the room beside the track: its lines, the first centred on the track as one line is.
+        var font = runtime.FontInScope();
+        var fontStyle = TextLayer.StyleFromFont(runtime.Fonts, font, font.Scale);
+        float room = maxWidth - width - height / 3f;
+        if (float.IsFinite(maxWidth) && TextLayer.WidthFromChars(runtime.Fonts, label, fontStyle, font.Scale) > room)
+        {
+            float line = runtime.Fonts.LineHeight(font);
+            cell.SizeY = SemanticSize.ChildrenSum();
+            cell.Style.Padding = new EdgeInsets(MathF.Max(0f, (height - line) / 2f), 0f, 0f, 0f);
+            foreach (var l in TextLayer.LinesFromText(runtime.Fonts, label, fontStyle, font.Scale, MathF.Max(1f, room), TextWrap.WordsOrCharacters))
+                runtime.Text(label[l.Start..l.End], textColor: ink);
+        }
+        else
+        {
+            runtime.BeginCenter();
+            runtime.Text(label, textColor: ink);
+            runtime.EndCenter();
+        }
         runtime.EndParent(cell);
         return new BibuiWidget(row, interaction);
     }

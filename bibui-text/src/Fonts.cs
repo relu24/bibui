@@ -227,10 +227,12 @@ public enum TextAntialias : byte
 }
 
 /// <summary>
-/// Where a text too wide for its width is broken: between words, or anywhere,
-/// for text where words do not matter — a log, a path, a hash.
+/// Where a text too wide for its width is broken: between words; or anywhere,
+/// for text where words do not matter — a log, a path, a hash; or between words,
+/// and a word wider than the whole width broken where it reaches the edge (as
+/// CSS's overflow-wrap: break-word), for a narrow cell that must not overflow.
 /// </summary>
-public enum TextWrap { Words, Characters }
+public enum TextWrap { Words, Characters, WordsOrCharacters }
 
 /// <summary>Vertical extents of a font at a size, in physical px. Ascent is negative (above the baseline).</summary>
 public readonly record struct TextMetrics(float Ascent, float Descent, float Leading);

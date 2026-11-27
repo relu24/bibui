@@ -152,18 +152,7 @@ internal static class RichTextLines
         int after = end == chars.Length ? end
             : chars[end] == '\r' && end + 1 < chars.Length && chars[end + 1] == '\n' ? end + 2 : end + 1;
 
-        if (text.Wrap == TextWrap.Characters)
-        {
-            if (at == end) return new RichLine(at, at, after, 0f);
-            int stop = ClusterAt(f, text, at, out float clusters);
-            while (stop < end)
-            {
-                int next = ClusterAt(f, text, stop, out float advance);
-                if (!TextLayer.Fits((clusters + advance) / scale, width)) break;
-                (stop, clusters) = (next, clusters + advance);
-            }
-            return Line(f, text, at, stop, stop == end ? after : stop);
-        }
+        if (text.Wrap == TextWrap.Characters) return Clusters(f, text, scale, width, at, end, after);
 
         // Words: greedy at single spaces, each word summed across the pieces it
         // is in, each space in the style of its own char. Physical px.
@@ -178,6 +167,9 @@ internal static class RichTextLines
             i = s < 0 ? end : i + s;
             float word = Width(f, text, wordStart, i);
             float w = textStart < 0 ? word : lineWidth + Width(f, text, wordStart - 1, wordStart) + word;
+            // The line's first word, wider than the line: broken where it reaches the edge.
+            if (textStart < 0 && text.Wrap == TextWrap.WordsOrCharacters && !TextLayer.Fits(w / scale, width))
+                return Clusters(f, text, scale, width, at, end, after);
             if (textStart >= 0 && !TextLayer.Fits(w / scale, width))
             {
                 // Breaks before this word, past the space, when text follows on the
@@ -192,6 +184,20 @@ internal static class RichTextLines
             i++;   // the space between words
         }
         return Line(f, text, at, end, after);
+    }
+
+    // The line from `at` broken at clusters, as many as fit and one at least.
+    private static RichLine Clusters(Fonts f, RichText text, float scale, float width, int at, int end, int after)
+    {
+        if (at == end) return new RichLine(at, at, after, 0f);
+        int stop = ClusterAt(f, text, at, out float clusters);
+        while (stop < end)
+        {
+            int next = ClusterAt(f, text, stop, out float advance);
+            if (!TextLayer.Fits((clusters + advance) / scale, width)) break;
+            (stop, clusters) = (next, clusters + advance);
+        }
+        return Line(f, text, at, stop, stop == end ? after : stop);
     }
 
     private static RichLine Line(Fonts f, RichText text, int start, int end, int next)
